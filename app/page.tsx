@@ -149,11 +149,21 @@ function monthLabel(m: string, withYear: boolean): string {
 }
 
 export default function Home() {
-  const [mode, setMode] = useState<"excel" | "pdf" | "both">("both");
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [receiptFiles, setReceiptFiles] = useState<File[]>([]);
-  const [receiptDragOver, setReceiptDragOver] = useState(false);
+  // 작업 방식은 올린 파일로 정한다: 엑셀+PDF → both, PDF만 → pdf, 엑셀만 → excel.
+  // '이어하기'로 불러온 작업은 저장된 방식을 그대로 쓴다(새 파일을 올리면 풀림).
+  const [restoredMode, setRestoredMode] = useState<"excel" | "pdf" | "both" | null>(null);
+  const mode: "excel" | "pdf" | "both" =
+    restoredMode ??
+    (files.length > 0 && receiptFiles.length > 0
+      ? "both"
+      : receiptFiles.length > 0
+        ? "pdf"
+        : "excel");
+  // 오른쪽 위 메뉴(☰) 열림
+  const [menuOpen, setMenuOpen] = useState(false);
   // 영수증 읽는 방법: 기본은 AI, "더보기"에서 OCR 로 바꿀 수 있다. 브라우저에 기억한다.
   // (예전 'AI 토글' 저장값과 섞이지 않도록 새 키를 쓴다 → 모두 AI 기본으로 시작)
   const [aiReceipt, setAiReceipt] = useState(true);
@@ -323,14 +333,10 @@ export default function Home() {
     [rows],
   );
 
-  const canClassify =
-    mode === "excel"
-      ? files.length > 0
-      : mode === "pdf"
-        ? receiptFiles.length > 0
-        : files.length > 0 && receiptFiles.length > 0;
+  const canClassify = files.length > 0 || receiptFiles.length > 0;
 
   function resetResults() {
+    setRestoredMode(null);
     setRows(null);
     setStats(null);
     setError(null);
@@ -406,7 +412,7 @@ export default function Home() {
 
   function restoreWork() {
     if (!resume) return;
-    setMode(resume.mode);
+    setRestoredMode(resume.mode);
     setRows(resume.rows);
     setMonthOnly(null);
     setMonthAck(false);
@@ -504,16 +510,6 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finalOpen, mode, receiptFiles]);
 
-  function addExcelFiles(list: FileList | null) {
-    if (!list || list.length === 0) return;
-    setFiles((prev) => [...prev, ...Array.from(list)]);
-    resetResults();
-  }
-  function addReceiptFiles(list: FileList | null) {
-    if (!list || list.length === 0) return;
-    setReceiptFiles((prev) => [...prev, ...Array.from(list)]);
-    resetResults();
-  }
   function removeExcelFile(i: number) {
     setFiles((prev) => prev.filter((_, idx) => idx !== i));
     resetResults();
@@ -523,10 +519,23 @@ export default function Home() {
     resetResults();
   }
 
+  // 한 칸에 엑셀·영수증 PDF를 섞어 올리면 확장자로 나눠 담는다.
+  function addAnyFiles(list: FileList | null) {
+    const all = Array.from(list || []);
+    if (all.length === 0) return;
+    const excel = all.filter((f) => /\.(xlsx?|csv)$/i.test(f.name));
+    const pdf = all.filter((f) => /\.pdf$/i.test(f.name));
+    const other = all.length - excel.length - pdf.length;
+    if (excel.length) setFiles((prev) => [...prev, ...excel]);
+    if (pdf.length) setReceiptFiles((prev) => [...prev, ...pdf]);
+    resetResults();
+    setError(other > 0 ? `엑셀(xls·xlsx·csv)이나 PDF가 아닌 파일 ${other}개는 뺐어요.` : null);
+  }
+
   function onDrop(e: DragEvent<HTMLLabelElement>) {
     e.preventDefault();
     setDragOver(false);
-    addExcelFiles(e.dataTransfer.files);
+    addAnyFiles(e.dataTransfer.files);
   }
 
   async function classify() {
@@ -964,7 +973,7 @@ export default function Home() {
 
   // 좁은 화면(휴대폰)에서는 최종 검토를 한 줄로 쌓는다.
   const [narrow, setNarrow] = useState(false);
-  const [tiny, setTiny] = useState(false); // 휴대폰 폭: 단계 표시줄은 현재 단계 이름만
+  const [tiny, setTiny] = useState(false); // 휴대폰 폭: 카드 여백을 줄인다
   useEffect(() => {
     const onResize = () => {
       setNarrow(window.innerWidth < 860);
@@ -1223,52 +1232,59 @@ export default function Home() {
     );
   }
 
-  // 지금 단계: ① 파일 올리기 → ② 확인 → ③ 최종 검토 → ④ 다운로드
-  const currentStep = done ? 3 : rows ? 2 : 1;
-  const STEPS = ["파일 올리기", "검토", "다운로드"];
-
   return (
     <main style={wrap}>
       <div style={tiny ? { ...card, padding: 20 } : card}>
         <header style={headerRow}>
           <h1 style={{ margin: 0 }} aria-label="Expense Tool">
-            <Logo />
+            <Logo mark={false} />
           </h1>
-          <nav style={topNav}>
-            <a href="/learned" style={topNavLink}>학습 데이터</a>
-            <a href="/stats" style={topNavLink}>통계</a>
-            <a href="/guide" style={topNavLink}>사용 설명서</a>
-            <a href="/changelog" style={topNavLink}>업데이트</a>
-          </nav>
+          <div style={{ position: "relative" }}>
+            <button
+              type="button"
+              aria-label="메뉴"
+              aria-expanded={menuOpen}
+              style={menuOpen ? menuBtnOpen : menuBtn}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <>
+                <div style={menuBackdrop} onClick={() => setMenuOpen(false)} />
+                <nav style={menuPanel}>
+                  <a href="/guide" style={menuItem}>사용 설명서</a>
+                  <a href="/learned" style={menuItem}>학습 데이터</a>
+                  <a href="/stats" style={menuItem}>통계</a>
+                  <a href="/changelog" style={menuItem}>
+                    업데이트 <span style={menuVer}>v{APP_VERSION}</span>
+                  </a>
+                  <div style={menuBug}>
+                    <div style={menuBugTitle}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src="/wechat.png" alt="" width={16} height={16} style={wechatIcon} />
+                      버그·오류 제보
+                    </div>
+                    <div style={menuBugSub}>
+                      {BUG_REPORT_NAME}
+                      <br />
+                      WeChat <span style={bugId}>{BUG_REPORT_WECHAT}</span>
+                    </div>
+                    <button
+                      type="button"
+                      style={wechatCopied ? bugCopyBtnDone : bugCopyBtn}
+                      onClick={copyWechatId}
+                    >
+                      {wechatCopied ? "복사됨 ✓" : "WeChat ID 복사"}
+                    </button>
+                  </div>
+                </nav>
+              </>
+            )}
+          </div>
         </header>
-
-        <ol style={stepper}>
-          {STEPS.map((label, i) => {
-            const n = i + 1;
-            const state = n < currentStep ? "done" : n === currentStep ? "now" : "next";
-            return (
-              <li
-                key={label}
-                style={{ ...stepItem, ...(tiny && state === "now" ? { flex: "0 0 auto" } : null) }}
-              >
-                <span
-                  style={{
-                    ...stepDot,
-                    ...(state === "done" ? stepDotDone : state === "now" ? stepDotNow : null),
-                  }}
-                >
-                  {state === "done" ? "✓" : n}
-                </span>
-                {(!tiny || state === "now") && (
-                  <span style={state === "next" ? stepLabelNext : stepLabel}>{label}</span>
-                )}
-                {n < STEPS.length && (
-                  <span style={{ ...stepLine, ...(n < currentStep ? stepLineDone : null) }} />
-                )}
-              </li>
-            );
-          })}
-        </ol>
 
         {resume && !rows && !loading && (
           <div style={resumeBox}>
@@ -1302,166 +1318,84 @@ export default function Home() {
           </div>
         )}
 
-        <div style={modeRow}>
-          {(
-            [
-              ["both", "엑셀 + 영수증"],
-              ["pdf", "영수증 PDF만"],
-              ["excel", "엑셀만"],
-            ] as const
-          ).map(([m, label]) => (
-            <button
-              key={m}
-              type="button"
-              style={mode === m ? modeBtnActive : modeBtn}
-              onClick={() => {
-                setMode(m);
-                resetResults();
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p style={modeHint}>
-          {mode === "excel"
-            ? "카드 승인내역 엑셀만으로 작성합니다(기존 방식). 영수증 없이 양식만 생성."
-            : mode === "pdf"
-              ? "영수증 PDF만으로 작성합니다. 영수증의 거래일시·가맹점·금액·승인번호를 자동으로 읽어 분류합니다."
-              : "엑셀로 작성하고, 영수증 PDF를 엑셀 순번에 맞추어 함께 정리합니다(기존 방식)."}
+        <p style={uploadHint}>
+          카드 승인내역 엑셀이나 영수증 PDF를 올려 주세요. 둘 다 올리면 엑셀 순서에 맞춰
+          영수증까지 정리해요.
         </p>
-
-        {mode !== "pdf" && (
-          <>
-            <label
-              style={dragOver ? dropActive : drop}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={onDrop}
-            >
-              <input
-                ref={inputRef}
-                type="file"
-                accept=".xls,.xlsx,.csv"
-                multiple
-                onChange={(e) => addExcelFiles(e.target.files)}
-                style={hiddenInput}
-              />
-              <span style={mutedText}>
-                카드 승인내역 엑셀을 끌어다 놓거나 클릭해서 선택 (여러 개 가능)
-              </span>
-            </label>
-            {files.length > 0 && (
-              <div style={fileList}>
-                {files.map((f, i) => (
-                  <div key={i} style={fileChip}>
-                    <span>📎 {f.name}</span>
-                    <button
-                      type="button"
-                      style={removeBtn}
-                      onClick={() => removeExcelFile(i)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
+        <label
+          style={dragOver ? dropActive : drop}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={onDrop}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".xls,.xlsx,.csv,.pdf"
+            multiple
+            onChange={(e) => {
+              addAnyFiles(e.target.files);
+              e.target.value = "";
+            }}
+            style={hiddenInput}
+          />
+          <span style={dropText}>드래그 & 드롭</span>
+        </label>
+        {(files.length > 0 || receiptFiles.length > 0) && (
+          <div style={fileList}>
+            {files.map((f, i) => (
+              <div key={"x" + i} style={fileChip}>
+                <span>📎 {f.name}</span>
+                <button type="button" style={removeBtn} onClick={() => removeExcelFile(i)}>
+                  ✕
+                </button>
               </div>
-            )}
-          </>
+            ))}
+            {receiptFiles.map((f, i) => (
+              <div key={"r" + i} style={fileChip}>
+                <span>🧾 {f.name}</span>
+                <button type="button" style={removeBtn} onClick={() => removeReceiptFile(i)}>
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
         )}
 
-        {mode !== "excel" && (
-          <>
-            <label
-              style={receiptDragOver ? dropActive : drop}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setReceiptDragOver(true);
-              }}
-              onDragLeave={() => setReceiptDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setReceiptDragOver(false);
-                addReceiptFiles(e.dataTransfer.files);
-              }}
-            >
-              <input
-                type="file"
-                accept=".pdf"
-                multiple
-                onChange={(e) => addReceiptFiles(e.target.files)}
-                style={hiddenInput}
-              />
-              <span style={mutedText}>
-                {mode === "pdf"
-                  ? "영수증 PDF를 끌어다 놓거나 클릭해서 첨부 (여러 개 가능)"
-                  : "영수증 PDF를 끌어다 놓거나 클릭해서 첨부 — 엑셀 순번에 맞춰 정리 (여러 개 가능)"}
-              </span>
-            </label>
-            {receiptFiles.length > 0 && (
-              <div style={fileList}>
-                {receiptFiles.map((f, i) => (
-                  <div key={i} style={fileChip}>
-                    <span>🧾 {f.name}</span>
-                    <button
-                      type="button"
-                      style={removeBtn}
-                      onClick={() => removeReceiptFile(i)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-              </div>
+        {receiptFiles.length > 0 && (
+          <div
+            style={readerLine}
+            title={
+              useAiReader
+                ? "스캔·인쇄 PDF와 처음 보는 양식도 읽어요. 영수증 그림은 OpenAI로 전송돼요."
+                : "내 컴퓨터 안에서 처리해서 영수증이 밖으로 나가지 않아요. 가맹점명이 가끔 틀릴 수 있어요."
+            }
+          >
+            {useAiReader ? (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/openai.png" alt="" width={16} height={16} style={{ flexShrink: 0 }} />
+                <span>AI가 영수증을 읽어요</span>
+                {aiInfo?.model && <span style={modelBadge}>{aiInfo.model}</span>}
+              </>
+            ) : (
+              <>
+                <span style={ocrMark}>OCR</span>
+                <span>
+                  글자 인식으로 읽어요
+                  {aiInfo && !aiInfo.available ? " (지금은 AI를 쓸 수 없어요)" : " · 영수증이 밖으로 안 나가요"}
+                </span>
+              </>
             )}
-            <div style={readModeBox}>
-              {useAiReader ? (
-                <div style={readerCardAi}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/openai.png" alt="OpenAI" width={22} height={22} style={{ flexShrink: 0 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={readerTitle}>
-                      AI가 영수증을 읽어요
-                      {aiInfo?.model && <span style={modelBadge}>{aiInfo.model}</span>}
-                    </div>
-                    <div style={readerSub}>
-                      스캔·인쇄 PDF와 처음 보는 양식도 읽어요. 영수증 그림은 OpenAI로
-                      전송되고, 같은 파일을 다시 올리면 저장된 결과를 써요.
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div style={readerCardOcr}>
-                  <span style={ocrMark}>OCR</span>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={readerTitle}>글자 인식(OCR)으로 읽어요</div>
-                    <div style={readerSub}>
-                      {aiInfo && !aiInfo.available
-                        ? "지금은 AI를 쓸 수 없어 OCR로 읽어요 (서버에 AI 키가 없어요)."
-                        : "내 컴퓨터 안에서 처리해서 영수증이 밖으로 나가지 않아요. 결과가 이상하면 AI로 바꿔 보세요."}
-                    </div>
-                  </div>
-                </div>
-              )}
-              <details style={moreBox}>
-                <summary style={moreSummary}>더보기</summary>
-                <label style={moreOption}>
-                  <input
-                    type="checkbox"
-                    checked={!aiReceipt}
-                    onChange={(e) => setReader(!e.target.checked)}
-                  />
-                  <span>
-                    <b>OCR로 인식하기</b> — AI 대신 내 컴퓨터에서 글자 인식으로 읽어요
-                    (무료, 영수증이 밖으로 나가지 않음, 대신 가맹점명이 가끔 틀려요)
-                  </span>
-                </label>
-              </details>
-            </div>
-          </>
+            {aiInfo?.available !== false && (
+              <button type="button" style={readerSwitch} onClick={() => setReader(!aiReceipt)}>
+                {aiReceipt ? "OCR로 바꾸기" : "AI로 바꾸기"}
+              </button>
+            )}
+          </div>
         )}
 
         <button
@@ -1605,28 +1539,15 @@ export default function Home() {
         )}
 
         <footer style={footer}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/wechat.png" alt="WeChat" width={18} height={18} style={wechatIcon} />
-          <span>
-            버그·오류 제보 · {BUG_REPORT_NAME} · WeChat{" "}
-            <span style={bugId}>{BUG_REPORT_WECHAT}</span>
+          <span style={privacyNote}>
+            이용 기록(이름·IP·처리 내역)은 관리 목적으로 저장돼요.
           </span>
-          <button
-            type="button"
-            style={wechatCopied ? bugCopyBtnDone : bugCopyBtn}
-            onClick={copyWechatId}
-          >
-            {wechatCopied ? "복사됨 ✓" : "ID 복사"}
-          </button>
           <span
             style={versionInline}
             onDoubleClick={() => (window.location.href = "/admin")}
             title=""
           >
             v{APP_VERSION}
-          </span>
-          <span style={privacyNote}>
-            이용 기록(이름·IP·처리 내역)은 관리 목적으로 저장돼요.
           </span>
         </footer>
       </div>
@@ -1640,7 +1561,6 @@ export default function Home() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={modalStep}>2단계</div>
             <h2 style={modalTitle}>검토</h2>
             <p style={modalSub}>
               확인 필요 항목을 정리하고 전체 목록을 확인해 주세요. 아래 내용 그대로 엑셀이 만들어져요.
@@ -2148,13 +2068,20 @@ const navBtn: CSSProperties = {
   textDecoration: "none",
   fontWeight: 600,
 };
+const uploadHint: CSSProperties = {
+  margin: "0 0 10px",
+  fontSize: 13.5,
+  color: T.textSub,
+  lineHeight: 1.55,
+};
+const dropText: CSSProperties = { fontSize: 15, fontWeight: 600, color: T.textMuted };
 const drop: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
   border: `2px dashed ${T.borderStrong}`,
   borderRadius: 12,
-  padding: "36px 16px",
+  padding: "44px 16px",
   cursor: "pointer",
   marginBottom: 16,
   fontSize: 14,
@@ -2256,33 +2183,6 @@ const navBtnGhost: CSSProperties = {
   color: T.textMuted,
   textDecoration: "none",
   fontWeight: 600,
-};
-const footerNav: CSSProperties = {
-  display: "flex",
-  gap: 8,
-  flexWrap: "wrap",
-  justifyContent: "center",
-  marginTop: 28,
-};
-const bugBox: CSSProperties = {
-  marginTop: 20,
-  padding: "10px 14px",
-  borderRadius: 8,
-  background: T.surfaceAlt,
-  border: `1px solid ${T.divider}`,
-  fontSize: 13,
-  color: T.textSub,
-};
-const bugTitle: CSSProperties = {
-  fontWeight: 600,
-  marginBottom: 6,
-};
-const bugRow: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: 8,
-  flexWrap: "wrap",
 };
 const bugId: CSSProperties = {
   fontFamily: "monospace",
@@ -2681,6 +2581,85 @@ const primaryBtn: CSSProperties = {
   cursor: "pointer",
 };
 
+const menuBtn: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 38,
+  height: 38,
+  borderRadius: 10,
+  border: `1px solid ${T.divider}`,
+  background: T.surface,
+  color: T.textSub,
+  cursor: "pointer",
+};
+const menuBtnOpen: CSSProperties = { ...menuBtn, background: T.surfaceAlt, borderColor: T.border };
+const menuBackdrop: CSSProperties = { position: "fixed", inset: 0, zIndex: 40 };
+const menuPanel: CSSProperties = {
+  position: "absolute",
+  right: 0,
+  top: 44,
+  zIndex: 41,
+  width: 250,
+  display: "flex",
+  flexDirection: "column",
+  padding: 6,
+  background: T.surface,
+  border: `1px solid ${T.divider}`,
+  borderRadius: 12,
+  boxShadow: "0 10px 32px rgba(0,0,0,0.12)",
+};
+const menuItem: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  padding: "10px 12px",
+  borderRadius: 8,
+  fontSize: 14,
+  fontWeight: 600,
+  color: T.text,
+  textDecoration: "none",
+};
+const menuVer: CSSProperties = { marginLeft: "auto", fontSize: 12, fontWeight: 500, color: T.textFaint };
+const menuBug: CSSProperties = {
+  margin: "6px 2px 2px",
+  padding: "10px 10px 12px",
+  borderTop: `1px solid ${T.divider}`,
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "flex-start",
+  gap: 6,
+};
+const menuBugTitle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  fontSize: 13,
+  fontWeight: 700,
+  color: T.text,
+};
+const menuBugSub: CSSProperties = { fontSize: 12, color: T.textMuted, lineHeight: 1.6, whiteSpace: "nowrap" };
+const readerLine: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: 6,
+  margin: "0 0 14px",
+  fontSize: 13,
+  fontWeight: 600,
+  color: T.textSub,
+};
+const readerSwitch: CSSProperties = {
+  marginLeft: "auto",
+  border: "none",
+  background: "none",
+  padding: 0,
+  fontSize: 12,
+  fontWeight: 600,
+  color: T.textFaint,
+  textDecoration: "underline",
+  cursor: "pointer",
+};
 const headerRow: CSSProperties = {
   display: "flex",
   alignItems: "center",
@@ -2692,64 +2671,6 @@ const headerRow: CSSProperties = {
   marginBottom: 18,
   borderBottom: `1px solid ${T.divider}`,
 };
-const topNav: CSSProperties = { display: "flex", gap: 6, flexWrap: "wrap" };
-const topNavLink: CSSProperties = {
-  fontSize: 12.5,
-  fontWeight: 600,
-  color: T.textMuted,
-  textDecoration: "none",
-  padding: "6px 11px",
-  borderRadius: 999,
-  border: `1px solid ${T.divider}`,
-  background: T.surface,
-};
-const stepper: CSSProperties = {
-  display: "flex",
-  listStyle: "none",
-  padding: "12px 14px",
-  margin: "0 0 22px",
-  gap: 0,
-  background: T.surfaceAlt,
-  borderRadius: T.radius,
-};
-const stepItem: CSSProperties = {
-  flex: 1,
-  display: "flex",
-  alignItems: "center",
-  gap: 6,
-  minWidth: 0,
-};
-const stepDot: CSSProperties = {
-  flexShrink: 0,
-  width: 22,
-  height: 22,
-  borderRadius: "50%",
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  fontSize: 11.5,
-  fontWeight: 700,
-  background: T.divider,
-  color: T.textFaint,
-};
-const stepDotNow: CSSProperties = { background: T.primary, color: T.surface };
-const stepDotDone: CSSProperties = { background: T.success, color: T.surface };
-const stepLabel: CSSProperties = {
-  fontSize: 12.5,
-  fontWeight: 600,
-  color: T.text,
-  whiteSpace: "nowrap",
-};
-const stepLabelNext: CSSProperties = { ...stepLabel, color: T.textFaint, fontWeight: 500 };
-const stepLine: CSSProperties = {
-  flex: 1,
-  height: 2,
-  minWidth: 8,
-  margin: "0 6px",
-  background: T.divider,
-  borderRadius: 1,
-};
-const stepLineDone: CSSProperties = { background: T.success };
 const footer: CSSProperties = {
   display: "flex",
   alignItems: "center",
@@ -2767,28 +2688,7 @@ const versionInline: CSSProperties = {
   color: T.textFaint,
   userSelect: "none",
 };
-const privacyNote: CSSProperties = { width: "100%", fontSize: 11, color: T.textFaint };
-const readModeBox: CSSProperties = { margin: "10px 0 14px" };
-const readerCardBase: CSSProperties = {
-  display: "flex",
-  alignItems: "flex-start",
-  gap: 10,
-  padding: "10px 12px",
-  borderRadius: T.radius,
-  border: "1px solid",
-};
-const readerCardAi: CSSProperties = { ...readerCardBase, borderColor: T.aiBorder, background: T.aiBg };
-const readerCardOcr: CSSProperties = { ...readerCardBase, borderColor: T.ocrBorder, background: T.ocrBg };
-const readerTitle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  flexWrap: "wrap",
-  gap: 6,
-  fontSize: 13.5,
-  fontWeight: 700,
-  color: T.text,
-};
-const readerSub: CSSProperties = { fontSize: 12, color: T.textMuted, lineHeight: 1.5, marginTop: 2 };
+const privacyNote: CSSProperties = { flex: 1, minWidth: 0, fontSize: 11, color: T.textFaint };
 const modelBadge: CSSProperties = {
   fontSize: 11,
   fontWeight: 700,
@@ -2808,27 +2708,6 @@ const ocrMark: CSSProperties = {
   borderRadius: 6,
   padding: "4px 5px",
   letterSpacing: 0.5,
-};
-const moreBox: CSSProperties = { marginTop: 6 };
-const moreSummary: CSSProperties = {
-  cursor: "pointer",
-  fontSize: 12,
-  color: T.textFaint,
-  fontWeight: 600,
-  padding: "2px 0",
-};
-const moreOption: CSSProperties = {
-  display: "flex",
-  alignItems: "flex-start",
-  gap: 8,
-  marginTop: 6,
-  padding: "8px 10px",
-  borderRadius: T.radiusSm,
-  background: T.surfaceAlt,
-  fontSize: 12.5,
-  color: T.textSub,
-  lineHeight: 1.5,
-  cursor: "pointer",
 };
 const readModeLabel: CSSProperties = {
   fontSize: 12,
@@ -2930,12 +2809,6 @@ const needHead: CSSProperties = {
   fontSize: 14,
   fontWeight: 700,
   color: T.warningText,
-};
-const modalStep: CSSProperties = {
-  fontSize: 11.5,
-  fontWeight: 700,
-  color: T.primary,
-  marginBottom: 2,
 };
 const sameHint: CSSProperties = {
   fontSize: 12,
@@ -3044,41 +2917,11 @@ const primaryBtnDisabled: CSSProperties = {
   cursor: "not-allowed",
 };
 
-const modeRow: CSSProperties = {
-  display: "flex",
-  gap: 8,
-  marginBottom: 8,
-  flexWrap: "wrap",
-};
-const modeBtn: CSSProperties = {
-  flex: "1 1 0",
-  minWidth: 120,
-  padding: "10px 12px",
-  borderRadius: 10,
-  border: `1px solid ${T.border}`,
-  background: T.surface,
-  color: T.textSub,
-  fontSize: 13,
-  fontWeight: 600,
-  cursor: "pointer",
-};
-const modeBtnActive: CSSProperties = {
-  ...modeBtn,
-  border: `1px solid ${T.primary}`,
-  background: T.primaryBg,
-  color: T.primary,
-};
-const modeHint: CSSProperties = {
-  margin: "0 0 12px",
-  fontSize: 12.5,
-  color: T.textFaint,
-  lineHeight: 1.5,
-};
 const fileList: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: 6,
-  marginTop: 8,
+  margin: "-6px 0 14px",
 };
 const fileChip: CSSProperties = {
   display: "flex",

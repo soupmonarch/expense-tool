@@ -85,7 +85,10 @@ export default function GuidePage() {
 
         {/* 2. 파일 올리기 */}
         <Section id="upload" n={2} title="파일 올리기">
-          <p style={p}>먼저 위쪽 세 버튼 중에서 가지고 있는 파일에 맞는 방식을 고르세요.</p>
+          <p style={p}>
+            엑셀과 영수증 PDF를 따로 고를 필요 없이, 가지고 있는 파일을 <b>점선 칸에 한꺼번에 끌어다 놓거나</b> 칸을
+            눌러 선택하세요. 올린 파일에 따라 알아서 처리해요.
+          </p>
           <table style={table}>
             <tbody>
               <tr>
@@ -104,22 +107,20 @@ export default function GuidePage() {
               </tr>
             </tbody>
           </table>
-          <p style={p}>
-            파일을 점선 칸에 <b>끌어다 놓거나</b> 칸을 눌러 선택한 뒤, 맨 아래 <b>분류하기</b>를 누르면 끝이에요.
-          </p>
-          <Shot src="/guide/01-upload.webp" w={1368} h={1734} narrow>
-            첫 화면 — 엑셀과 영수증 PDF를 올린 모습
+          <p style={p}>파일을 올린 뒤 <b>분류하기</b>를 누르면 끝이에요.</p>
+          <Shot src="/guide/01-upload.webp" w={1368} h={1052} narrow>
+            첫 화면 — 엑셀과 영수증 PDF를 한 칸에 올린 모습
           </Shot>
         </Section>
 
         {/* 3. 영수증 읽기 방식 */}
         <Section id="reader" n={3} title="영수증 읽기 방식">
           <p style={p}>
-            영수증은 기본으로 <b>AI가 읽어요.</b> 보라색 칸에 지금 쓰는 AI 모델 이름이 표시돼요. 스캔하거나
-            인쇄한 PDF, 처음 보는 양식도 잘 읽어요.
+            영수증 PDF를 올리면 파일 목록 아래에 <b>AI가 영수증을 읽어요</b>와 지금 쓰는 AI 모델 이름이 한 줄로
+            표시돼요. 스캔하거나 인쇄한 PDF, 처음 보는 양식도 잘 읽어요.
           </p>
-          <Shot src="/guide/07-reader.webp" w={1344} h={398}>
-            AI 읽기 안내와 &lsquo;더보기 → OCR로 인식하기&rsquo;
+          <Shot src="/guide/07-reader.webp" w={1280} h={98}>
+            AI 읽기 표시와 &lsquo;OCR로 바꾸기&rsquo;
           </Shot>
           <ul style={ul}>
             <li>
@@ -127,7 +128,7 @@ export default function GuidePage() {
               않아요.
             </li>
             <li>
-              영수증을 밖으로 보내고 싶지 않다면 <b>더보기 → OCR로 인식하기</b>를 체크하세요. 내 컴퓨터 안에서
+              영수증을 밖으로 보내고 싶지 않다면 그 줄 오른쪽의 <b>OCR로 바꾸기</b>를 누르세요. 내 컴퓨터 안에서
               글자를 읽어요(무료). 대신 가맹점명이 가끔 틀릴 수 있어요.
             </li>
             <li>한 번 고른 방식은 다음에 들어와도 기억돼요.</li>
@@ -305,7 +306,7 @@ export default function GuidePage() {
         {/* 7. 학습 데이터 */}
         <Section id="learned" n={7} title="학습 데이터">
           <p style={p}>
-            위쪽 <b>학습 데이터</b> 메뉴에서 지금까지 저장된 &lsquo;가맹점 → 분류&rsquo;를 모두 볼 수 있어요. 검색,
+            오른쪽 위 <b>☰ 메뉴 → 학습 데이터</b>에서 지금까지 저장된 &lsquo;가맹점 → 분류&rsquo;를 모두 볼 수 있어요. 검색,
             직접 추가·수정·삭제, 결제대행사로 옮기기, CSV 내보내기가 돼요.
           </p>
           <Shot src="/guide/09-learned.webp" w={1848} h={1800}>
@@ -333,15 +334,15 @@ export default function GuidePage() {
             PDF는 브라우저에 저장되지 않으니, 영수증까지 받으려면 같은 PDF를 다시 첨부해 주세요.
           </Faq>
           <Faq q="AI로 영수증을 읽으면 비용이나 보안은요?">
-            영수증 한 장에 약 1원 정도예요. 영수증 그림이 OpenAI로 전송되니, 원하지 않으면 &lsquo;더보기 → OCR로
-            인식하기&rsquo;를 쓰세요.
+            영수증 한 장에 약 1원 정도예요. 영수증 그림이 OpenAI로 전송되니, 원하지 않으면 &lsquo;OCR로
+            바꾸기&rsquo;를 누르세요.
           </Faq>
           <Faq q="엑셀 양식을 못 읽는대요.">
             가맹점명·금액 열이 있는 카드사 원본 파일인지 확인해 주세요. 엑셀을 직접 편집해 열 이름을 바꾸면 못 읽을 수
             있어요.
           </Faq>
           <Faq q="오류를 발견했어요.">
-            첫 화면 맨 아래 <b>버그·오류 제보</b>의 WeChat ID로 화면 사진과 함께 알려 주세요.
+            오른쪽 위 <b>☰ 메뉴 → 버그·오류 제보</b>의 WeChat ID로 화면 사진과 함께 알려 주세요.
           </Faq>
         </Section>
 
