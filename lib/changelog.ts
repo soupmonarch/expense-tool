@@ -10,6 +10,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.16.1",
+    date: "2026-11-16",
+    changes: ["첫 화면 파일 올리기 안내 문구를 한 줄로 짧게"],
+  },
+  {
     version: "2.16.0",
     date: "2026-11-16",
     changes: [

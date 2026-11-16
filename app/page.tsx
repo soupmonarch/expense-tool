@@ -1319,8 +1319,7 @@ export default function Home() {
         )}
 
         <p style={uploadHint}>
-          카드 승인내역 엑셀이나 영수증 PDF를 올려 주세요. 둘 다 올리면 엑셀 순서에 맞춰
-          영수증까지 정리해요.
+          카드 승인내역 엑셀이나 영수증 PDF를 올려 주세요.
         </p>
         <label
           style={dragOver ? dropActive : drop}
