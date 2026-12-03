@@ -47,6 +47,7 @@ interface IncomingRow {
   approval?: string;
   cancel?: { amount: number };
   source?: string; // 분류 방식 (learned / mcc / rule / ai / gateway / none ...)
+  description?: string; // 엑셀 Description (영어)
 }
 
 // 분류 방식을 통계용 4가지로 묶는다.
@@ -220,6 +221,8 @@ export async function POST(req: NextRequest) {
         amount: Number(r.amount) || 0,
         currency: r.currency || "KRW",
         category: r.category,
+        description:
+          typeof r.description === "string" ? r.description.replace(/\s+/g, " ").trim().slice(0, 200) : undefined,
       };
       const meta: RowMeta = {
         approval: r.approval || "",

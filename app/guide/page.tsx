@@ -242,6 +242,46 @@ export default function GuidePage() {
               첨부해 주세요.
             </li>
           </ul>
+
+          <h3 style={h3}>⑤ Description (영어 설명)</h3>
+          <p style={p}>
+            줄마다 분류 아래에 엑셀 <b>Description</b> 칸에 들어갈 문장이 보여요. 회사 규칙대로 <b>영어 + 목적 + 날짜</b>로
+            자동으로 채워져요. 예: <b>Business meal (2026.12.08)</b>, <b>Office supplies (2026.12.08)</b>. 문장을
+            누르면 직접 고칠 수 있어요. 한글이 섞여 있으면 &lsquo;영어로 고쳐 주세요&rsquo;가 떠요.
+          </p>
+
+          <h3 style={h3}>⑥ DingTalk 캘린더 연결 (실험실)</h3>
+          <p style={p}>
+            검토 창의 <b>📅 DingTalk 캘린더 연결</b> 칸에서 내 일정을 불러오면, 결제 시간과 가까운 일정이 줄마다{" "}
+            <b>📅 후보</b>로 나와요. 맞는 일정을 누르면 Description이 <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요.
+            택시·교통비는 장소가 있으면 <b>Transportation to 목적지 - A (2026.12.08)</b>처럼 써요. 자동으로 고르지
+            않으니 맞는 것만 눌러 주세요.
+          </p>
+          <ol style={ul}>
+            <li>DingTalk 캘린더의 <b>CalDAV 설정</b>을 열어요.</li>
+            <li>
+              사용 중인 기기를 <b>Windows</b>로 고르고 <b>CalDAV 가져오기</b>를 눌러요.
+            </li>
+            <li>
+              나온 <b>사용자 이름</b>과 <b>비밀번호</b>를 검토 창 칸에 붙여넣어요. 서버 주소(calendar.dingtalk.com)는 이미
+              들어 있어요.
+            </li>
+            <li>
+              <b>일정 불러오기</b>를 눌러요.
+            </li>
+          </ol>
+          <Tip>
+            &lsquo;CalDAV 가져오기&rsquo;를 누를 때마다 새 값이 나와요. 로그인에 실패하면 다시 눌러 새 값을 넣어 주세요.
+            계정은 사람마다 다르니 꼭 <b>내 DingTalk</b>에서 받은 값을 쓰세요. 비밀번호는 일정을 읽을 때만 쓰고 저장하지
+            않아요.
+          </Tip>
+          <ul style={ul}>
+            <li>일정 제목에 만난 회사·사람 이름을, 장소에 목적지를 적어 두면 더 정확해져요.</li>
+            <li>
+              일정 제목이 한글·중국어면 <b>AI로 영어로 바꾸기</b>를 누를 수 있어요. 이때 그 제목·장소 글자만 OpenAI로
+              전송돼요. 원하지 않으면 Description을 직접 고쳐 주세요.
+            </li>
+          </ul>
         </Section>
 
         {/* 5. 다운로드 */}

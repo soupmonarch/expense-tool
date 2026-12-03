@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import path from "path";
 import fs from "fs";
+import { defaultDescription } from "./description";
 
 // The official form: sheet "Expense Reimbursement Type", header on row 4,
 // data starts on row 5. We write the yellow columns plus Description (O):
@@ -21,6 +22,7 @@ export interface FormRow {
   amount: number;
   currency?: string;
   category: string;
+  description?: string; // 검토 화면에서 정한 영어 문장 (없으면 기본 문장)
 }
 
 function templatePath(): string {
@@ -34,11 +36,9 @@ function formatDate(d?: string): string {
   return datePart.replace(/[-/.]/g, ".").replace(/\.+/g, ".").replace(/\.$/, "");
 }
 
+// Description 은 회사 규칙에 따라 영어로: "Business meal (2026.12.01)", "Meeting with A (2026.12.01)"
 function descriptionOf(row: FormRow): string {
-  const date = formatDate(row.date);
-  const name = (row.merchant || "").trim();
-  if (date && name) return `${date} / ${name}`;
-  return date || name;
+  return row.description?.trim() || defaultDescription({ ...row, date: formatDate(row.date) });
 }
 
 // Malgun Gothic 11pt, centered, thin border on every cell of the table region.

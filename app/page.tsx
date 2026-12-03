@@ -33,6 +33,14 @@ import { normalizeMerchant } from "@/lib/normalize";
 import CategoryPicker from "@/components/CategoryPicker";
 import Logo from "@/components/Logo";
 import { getDeviceId } from "@/lib/clientId";
+import {
+  calendarDescription,
+  defaultDescription,
+  descDate,
+  isEnglish,
+  isOnlineLocation,
+} from "@/lib/description";
+import type { CalEvent } from "@/lib/ical";
 
 interface Row {
   id: number;
@@ -106,6 +114,7 @@ interface Payload {
   cancel?: { amount: number };
   id?: number; // 원본 행 id (최종 검토에서 분류 수정용, 고아 환불 행은 없음)
   source?: string; // 분류 방식 (사용 통계용)
+  description?: string; // 엑셀 Description (영어). 비어 있으면 서버가 기본 문장을 쓴다.
 }
 
 // 실험실: 개인 카드로 낸 통신비 영수증 1건 (검토 화면에서 직접 추가)
@@ -117,6 +126,14 @@ interface PhoneItem {
   amount: string;
 }
 const PHONE_CATEGORY = "KR-TELEPHONE EXPENSES";
+
+// 캘린더 일정 구분용 키
+const calKey = (e: CalEvent) => `${e.start}|${e.title}`;
+// "16:05" → 965 (분)
+function toMinutes(t: string): number | null {
+  const m = String(t || "").match(/(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
 
 const VALID_CATEGORIES = new Set<string>(ALL_CATEGORIES);
 
@@ -172,6 +189,19 @@ export default function Home() {
   // 실험실: 통신비 추가 (검토 화면 맨 아래 '통신비 추가' 칸)
   const [phoneItems, setPhoneItems] = useState<PhoneItem[]>([]);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
+  // Description(엑셀 O열): 직접 고친 문장(descEdits)과 캘린더에서 고른 일정(calPick), 행 id 기준
+  const [descEdits, setDescEdits] = useState<Record<number, string>>({});
+  const [calPick, setCalPick] = useState<Record<number, string>>({});
+  const [descOpen, setDescOpen] = useState<number | null>(null);
+  // 실험실: DingTalk 캘린더 (비밀번호는 화면 메모리에만, 저장하지 않음)
+  const [calUser, setCalUser] = useState("");
+  const [calPass, setCalPass] = useState("");
+  const [calEvents, setCalEvents] = useState<CalEvent[] | null>(null);
+  const [calRange, setCalRange] = useState("");
+  const [calLoading, setCalLoading] = useState(false);
+  const [calError, setCalError] = useState<string | null>(null);
+  const [calNames, setCalNames] = useState<Record<string, string>>({});
+  const [calTranslating, setCalTranslating] = useState(false);
   useEffect(() => {
     try {
       setAiReceipt(localStorage.getItem("expense_tool_receipt_reader") !== "ocr");
@@ -351,6 +381,9 @@ export default function Home() {
     setReceiptErr(null);
     setMonthOnly(null);
     setMonthAck(false);
+    setDescEdits({});
+    setCalPick({});
+    setCalEvents(null);
   }
 
   // 영수증 PDF 병합/파싱 결과 캐시 (분류하기 → 다운로드에서 재사용).
@@ -548,6 +581,9 @@ export default function Home() {
     setStats(null);
     setMonthOnly(null);
     setMonthAck(false);
+    setDescEdits({});
+    setCalPick({});
+    setCalEvents(null);
     try {
       const fd = new FormData();
       fd.append("mode", mode);
@@ -753,6 +789,106 @@ export default function Home() {
   }
 
   // Apply confirmed cancellation choices to produce the final payload rows.
+  // 행 id → 원본 행 (결제 시간 찾기용)
+  const rowById = useMemo(() => new Map((rows || []).map((r) => [r.id, r])), [rows]);
+  const calById = useMemo(() => new Map((calEvents || []).map((e) => [calKey(e), e])), [calEvents]);
+
+  // 이 행의 Description: 직접 고친 문장 > 고른 캘린더 일정 > 기본 문장
+  function descFor(p: Payload): string {
+    if (p.id !== undefined) {
+      if (descEdits[p.id] !== undefined) return descEdits[p.id];
+      const ev = calById.get(calPick[p.id] || "");
+      if (ev) return calendarDescription(p, ev, calNames);
+    }
+    return defaultDescription(p);
+  }
+
+  // 결제 시간과 가까운 캘린더 일정 (최대 3개). 시간 차 4시간 안 + 그날 종일 일정.
+  function calCandidates(p: Payload): CalEvent[] {
+    if (!calEvents || p.id === undefined) return [];
+    const day = descDate(p.date).replace(/\./g, "-");
+    if (!day) return [];
+    const t = toMinutes(rowById.get(p.id)?.time || "");
+    return calEvents
+      .map((e) => {
+        const sDay = e.start.slice(0, 10);
+        const eDay = e.end.slice(0, 10);
+        if (sDay > day || eDay < day) return null;
+        if (e.allDay) return { e, score: 600 };
+        if (t === null) return { e, score: 300 };
+        const s = sDay < day ? 0 : toMinutes(e.start.slice(11)) ?? 0;
+        const en = eDay > day ? 1440 : toMinutes(e.end.slice(11)) ?? s;
+        const gap = t < s ? s - t : t > en ? t - en : 0;
+        return gap <= 240 ? { e, score: gap } : null;
+      })
+      .filter((x): x is { e: CalEvent; score: number } => !!x)
+      .sort((a, b) => a.score - b.score)
+      .slice(0, 3)
+      .map((x) => x.e);
+  }
+
+  async function loadCalendar() {
+    const days = finalizeRows()
+      .map((p) => descDate(p.date).replace(/\./g, "-"))
+      .filter(Boolean)
+      .sort();
+    if (days.length === 0) {
+      setCalError("결제 날짜가 있는 항목이 없어요.");
+      return;
+    }
+    const from = days[0];
+    const to = days[days.length - 1];
+    setCalLoading(true);
+    setCalError(null);
+    try {
+      const res = await fetch("/api/calendar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: calUser.trim(), password: calPass.trim(), from, to }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
+      setCalEvents((data.events || []) as CalEvent[]);
+      setCalRange(`${from.slice(5).replace("-", ".")} ~ ${to.slice(5).replace("-", ".")}`);
+      setCalPass(""); // 다 읽었으면 비밀번호는 바로 지운다
+    } catch (e) {
+      setCalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCalLoading(false);
+    }
+  }
+
+  // 후보 일정 중 한글·중국어 제목/장소 → AI 로 영어 이름 받기 (사용자가 눌렀을 때만)
+  function calForeignTexts(list: Payload[]): string[] {
+    const out = new Set<string>();
+    for (const p of list) {
+      for (const e of calCandidates(p)) {
+        if (e.title && !isEnglish(e.title) && !calNames[e.title]) out.add(e.title);
+        const loc = e.location.trim();
+        if (loc && !isOnlineLocation(loc) && !isEnglish(loc) && !calNames[loc]) out.add(loc);
+      }
+    }
+    return [...out];
+  }
+  async function translateCalendar(texts: string[]) {
+    setCalTranslating(true);
+    setCalError(null);
+    try {
+      const res = await fetch("/api/calendar/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ texts }),
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
+      setCalNames((prev) => ({ ...prev, ...(data.names || {}) }));
+    } catch (e) {
+      setCalError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCalTranslating(false);
+    }
+  }
+
   function finalizeRows(): Payload[] {
     // 휴리스틱 질문: 추정 매칭된 원결제(paymentId)에 대한 결정.
     const heuristicByPayment = new Map<number, CancelQuestion>();
@@ -776,6 +912,7 @@ export default function Home() {
         category: r.category,
         approval: r.approval,
       };
+      base.description = descFor(base);
 
       // 자동 부분취소가 반영된 결제: 금액은 이미 순액, 구매+취소 영수증을 함께 붙인다.
       if (r.cancelAmount && r.cancelAmount > 0) {
@@ -1037,6 +1174,69 @@ export default function Home() {
     sameMerchantCount.set(k, (sameMerchantCount.get(k) || 0) + 1);
   }
 
+  // 행 아래 Description 한 줄: 눌러서 고치기 + 캘린더 후보(📅) 고르기
+  function renderDescLine(p: Payload) {
+    const id = p.id as number;
+    const value = descFor(p);
+    const cands = calCandidates(p);
+    return (
+      <div style={descWrap}>
+        {descOpen === id ? (
+          <input
+            autoFocus
+            style={descInput}
+            value={value}
+            maxLength={200}
+            onChange={(e) => setDescEdits((prev) => ({ ...prev, [id]: e.target.value }))}
+            onBlur={() => setDescOpen(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") setDescOpen(null);
+            }}
+          />
+        ) : (
+          <button type="button" style={descText} title="눌러서 고치기" onClick={() => setDescOpen(id)}>
+            <span style={descLabel}>Description</span>
+            {value || "(비어 있음)"}
+            <span style={descEditMark}>✎</span>
+          </button>
+        )}
+        {value && !isEnglish(value) && <div style={descWarn}>⚠️ 영어로 고쳐 주세요</div>}
+        {cands.length > 0 && (
+          <div style={calChips}>
+            {cands.map((e) => {
+              const k = calKey(e);
+              const on = calPick[id] === k && descEdits[id] === undefined;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  style={on ? calChipOn : calChip}
+                  title={e.location ? `장소: ${e.location}` : undefined}
+                  onClick={() => {
+                    setDescEdits((prev) => {
+                      const next = { ...prev };
+                      delete next[id];
+                      return next;
+                    });
+                    setCalPick((prev) => {
+                      const next = { ...prev };
+                      if (on) delete next[id];
+                      else next[id] = k;
+                      return next;
+                    });
+                  }}
+                >
+                  {on ? "✓ " : "📅 "}
+                  {e.allDay ? "종일" : e.start.slice(11)} {e.title || "(제목 없음)"}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   function renderFinalSection(
     label: string,
     list: Payload[],
@@ -1097,6 +1297,7 @@ export default function Home() {
                     value={p.category}
                     onChange={(v) => setRowCategory(p.id as number, v)}
                   />
+                  {renderDescLine(p)}
                 </div>
               ) : (
                 <div style={mutedText}>환불(음수) 행 · {p.category}</div>
@@ -1840,6 +2041,116 @@ export default function Home() {
               {aiRows.map((r) => renderCategoryItem(r))}
                 </div>
               )}
+              <div style={phoneBox}>
+                <div style={phoneHead}>
+                  <span>📅 DingTalk 캘린더 연결</span>
+                  <span style={labBadge}>실험실</span>
+                </div>
+                <div style={phoneHint}>
+                  내 DingTalk 캘린더 일정을 불러오면, 결제 시간과 가까운 일정이 아래 각 줄에 <b>📅 후보</b>로 나와요.
+                  누르면 Description이 <b>Meeting with A (2026.12.08)</b>처럼 영어로 바뀌어요. 자동으로 정하지
+                  않으니 맞는 일정만 골라 주세요.
+                </div>
+                <details style={calHelp}>
+                  <summary style={calHelpSummary}>설정 방법 보기</summary>
+                  <ol style={calSteps}>
+                    <li>
+                      DingTalk 캘린더의 <b>CalDAV 설정</b>을 열어요.
+                    </li>
+                    <li>
+                      사용 중인 기기를 <b>Windows</b>로 고르고 <b>CalDAV 가져오기</b>를 눌러요.
+                    </li>
+                    <li>
+                      나온 <b>사용자 이름</b>과 <b>비밀번호</b>를 아래 칸에 붙여넣어요. 서버 주소
+                      (calendar.dingtalk.com)는 이미 들어 있어요.
+                    </li>
+                    <li>
+                      <b>일정 불러오기</b>를 눌러요.
+                    </li>
+                  </ol>
+                  <ul style={calNotes}>
+                    <li>&lsquo;CalDAV 가져오기&rsquo;를 누를 때마다 새 값이 나와요. 로그인에 실패하면 다시 눌러 새 값을 넣어 주세요.</li>
+                    <li>계정은 사람마다 달라요. 꼭 <b>내 DingTalk</b>에서 받은 값을 넣어 주세요.</li>
+                    <li>비밀번호는 일정을 읽을 때만 쓰고 어디에도 저장하지 않아요. 일정은 읽기만 하고 바꾸지 않아요.</li>
+                    <li>일정 제목에 만난 회사·사람 이름을, 장소에 목적지를 적어 두면 Description이 더 정확해져요.</li>
+                  </ul>
+                </details>
+                {!calEvents ? (
+                  <form
+                    style={calForm}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (calUser.trim() && calPass.trim() && !calLoading) loadCalendar();
+                    }}
+                  >
+                    <span style={calServer}>calendar.dingtalk.com</span>
+                    <input
+                      style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
+                      placeholder="사용자 이름"
+                      autoComplete="off"
+                      value={calUser}
+                      onChange={(e) => setCalUser(e.target.value)}
+                    />
+                    <input
+                      style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
+                      type="password"
+                      placeholder="비밀번호"
+                      autoComplete="new-password"
+                      value={calPass}
+                      onChange={(e) => setCalPass(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      style={calUser.trim() && calPass.trim() && !calLoading ? calBtn : calBtnOff}
+                      disabled={!calUser.trim() || !calPass.trim() || calLoading}
+                    >
+                      {calLoading ? "불러오는 중…" : "일정 불러오기"}
+                    </button>
+                  </form>
+                ) : (
+                  (() => {
+                    const all = [...finalExpense, ...finalTravel];
+                    const hit = all.filter((p) => calCandidates(p).length > 0).length;
+                    const foreign = calForeignTexts(all);
+                    return (
+                      <div style={calDone}>
+                        <div style={calDoneRow}>
+                          <span>
+                            ✅ {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
+                            <b>{fmt(hit)}건</b>
+                          </span>
+                          <button
+                            type="button"
+                            style={calLink}
+                            onClick={() => {
+                              setCalEvents(null);
+                              setCalPick({});
+                            }}
+                          >
+                            연결 끊기
+                          </button>
+                        </div>
+                        {foreign.length > 0 && (
+                          <div style={calForeign}>
+                            일정 제목·장소 중 한글·중국어가 {fmt(foreign.length)}개 있어요. 그대로 고르면 Description에
+                            한글이 들어가요.
+                            <button
+                              type="button"
+                              style={calTranslating ? calBtnOff : calBtn}
+                              disabled={calTranslating}
+                              onClick={() => translateCalendar(foreign)}
+                            >
+                              {calTranslating ? "바꾸는 중…" : "AI로 영어로 바꾸기"}
+                            </button>
+                            <span style={calAiNote}>누르면 그 제목·장소 글자만 OpenAI로 전송돼요.</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
+                )}
+                {calError && <div style={calErr}>{calError}</div>}
+              </div>
               {renderFinalSection(
                 "Expense",
                 finalExpense,
@@ -2405,6 +2716,99 @@ const monthBtnPrimary: CSSProperties = {
   color: "#fff",
 };
 const otherMonthText: CSSProperties = { fontSize: 12, color: T.warningText, fontWeight: 600 };
+// Description 한 줄 + 캘린더 후보
+const descWrap: CSSProperties = { marginTop: 6 };
+const descText: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  width: "100%",
+  textAlign: "left",
+  padding: "5px 8px",
+  borderRadius: 7,
+  border: `1px dashed ${T.border}`,
+  background: T.surface,
+  color: T.textSub,
+  fontSize: 12.5,
+  cursor: "text",
+};
+const descLabel: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: T.textFaint, flexShrink: 0 };
+const descEditMark: CSSProperties = { marginLeft: "auto", color: T.textFaint, flexShrink: 0 };
+const descInput: CSSProperties = {
+  width: "100%",
+  boxSizing: "border-box",
+  padding: "5px 8px",
+  borderRadius: 7,
+  border: `1px solid ${T.primary}`,
+  fontSize: 12.5,
+};
+const descWarn: CSSProperties = { fontSize: 11.5, color: T.warningText, fontWeight: 600, marginTop: 3 };
+const calChips: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 5, marginTop: 5 };
+const calChip: CSSProperties = {
+  fontSize: 11.5,
+  padding: "3px 8px",
+  borderRadius: 999,
+  border: `1px solid ${T.primaryBorder}`,
+  background: T.surface,
+  color: T.primary,
+  cursor: "pointer",
+  maxWidth: "100%",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+const calChipOn: CSSProperties = { ...calChip, background: T.primary, color: T.surface, borderColor: T.primary };
+const calHelp: CSSProperties = { margin: "0 0 10px", fontSize: 12.5, color: T.textSub };
+const calHelpSummary: CSSProperties = { cursor: "pointer", fontWeight: 600, color: T.primary };
+const calSteps: CSSProperties = { margin: "8px 0 6px", paddingLeft: 20, lineHeight: 1.7 };
+const calNotes: CSSProperties = { margin: 0, paddingLeft: 18, lineHeight: 1.6, color: T.textMuted, fontSize: 12 };
+const calForm: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" };
+const calServer: CSSProperties = {
+  fontSize: 12,
+  color: T.textMuted,
+  padding: "7px 9px",
+  borderRadius: 7,
+  background: T.surface,
+  border: `1px solid ${T.divider}`,
+};
+const calBtn: CSSProperties = {
+  padding: "7px 12px",
+  borderRadius: 7,
+  border: "none",
+  background: T.primary,
+  color: T.surface,
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+const calBtnOff: CSSProperties = { ...calBtn, background: T.borderStrong, cursor: "not-allowed" };
+const calDone: CSSProperties = { fontSize: 13, color: T.textSub };
+const calDoneRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
+const calLink: CSSProperties = {
+  marginLeft: "auto",
+  border: "none",
+  background: "none",
+  padding: 0,
+  fontSize: 12,
+  color: T.textFaint,
+  textDecoration: "underline",
+  cursor: "pointer",
+};
+const calForeign: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: 6,
+  marginTop: 8,
+  padding: "8px 10px",
+  borderRadius: 8,
+  background: T.warningBg,
+  border: `1px solid ${T.warningBorder}`,
+  fontSize: 12.5,
+  color: T.warningText,
+};
+const calAiNote: CSSProperties = { fontSize: 11.5, color: T.textMuted };
+const calErr: CSSProperties = { marginTop: 8, fontSize: 12.5, color: T.danger, fontWeight: 600 };
 // 실험실: 통신비 추가
 const labBadge: CSSProperties = {
   fontSize: 11,

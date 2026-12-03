@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.17.0",
+    date: "2026-12-03",
+    changes: [
+      "엑셀 Description을 영어로 — '목적 (날짜)' 모양으로 자동 작성 (예: Business meal (2026.12.08)), 검토 화면에서 줄마다 눌러서 고칠 수 있어요",
+      "실험실: DingTalk 캘린더 연결 — 결제 시간과 가까운 일정을 후보로 보여 주고, 고르면 'Meeting with A (날짜)'로 채워요 (설정 방법 안내 포함, 비밀번호는 저장하지 않음)",
+      "한글·중국어 일정 제목은 'AI로 영어로 바꾸기'로 영어 이름으로 바꿀 수 있어요 (누를 때만 OpenAI로 전송)",
+    ],
+  },
+  {
     version: "2.16.1",
     date: "2026-11-16",
     changes: ["첫 화면 파일 올리기 안내 문구를 한 줄로 짧게"],
