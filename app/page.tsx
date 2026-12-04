@@ -200,7 +200,7 @@ export default function Home() {
   const askedRef = useRef<Set<string>>(new Set()); // 자동 번역을 이미 요청한 글
   // 검토 화면에서 삭제한 행 id: 엑셀·영수증 PDF·합계에서 뺀다 (되돌리기 가능)
   const [removedIds, setRemovedIds] = useState<number[]>([]);
-  // 실험실: DingTalk 캘린더 (비밀번호는 화면 메모리에만, 저장하지 않음)
+  // 실험실: iSungrow(DingTalk) 캘린더 (비밀번호는 화면 메모리에만, 저장하지 않음)
   const [calUser, setCalUser] = useState("");
   const [calPass, setCalPass] = useState("");
   const [calEvents, setCalEvents] = useState<CalEvent[] | null>(null);
@@ -2191,14 +2191,16 @@ export default function Home() {
               )}
               <div style={phoneBox}>
                 <div style={phoneHead}>
-                  <span>📅 DingTalk 캘린더 연결</span>
-                  <InfoTip label="DingTalk 캘린더 연결 설명">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src="/isungrow.png" alt="" width={18} height={18} style={isgIcon} />
+                  <span>iSungrow 캘린더 연결</span>
+                  <InfoTip label="iSungrow 캘린더 연결 설명">
                     <div>
                       결제 시간과 가까운 일정이 각 줄에 <b>📅 후보</b>로 나오고, 고르면 Description이{" "}
                       <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면
                       자동으로 채워요.
                     </div>
-                    <div style={calTipHead}>ID·비밀번호 받는 방법 (DingTalk)</div>
+                    <div style={calTipHead}>ID·비밀번호 받는 방법 (iSungrow)</div>
                     <ol style={calSteps}>
                       <li><b>Calendar</b> 탭으로 이동</li>
                       <li>좌측 하단 <b>캘린더 설정</b> 클릭</li>
@@ -2973,6 +2975,7 @@ const calChip: CSSProperties = {
 };
 const calChipOn: CSSProperties = { ...calChip, background: T.primary, color: T.surface, borderColor: T.primary };
 const calAutoNote: CSSProperties = { fontSize: 11.5, color: T.primary, fontWeight: 600, marginTop: 4 };
+const isgIcon: CSSProperties = { borderRadius: 4, flexShrink: 0 };
 const calTipHead: CSSProperties = { marginTop: 8, fontWeight: 700, color: T.text };
 const calBody: CSSProperties = { height: 10 };
 const calSteps: CSSProperties = { margin: "4px 0 8px", paddingLeft: 20 };

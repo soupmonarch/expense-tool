@@ -46,7 +46,7 @@ async function dav(base: URL, auth: string, method: string, url: URL, body: stri
       continue;
     }
     if (res.status === 401 || res.status === 403)
-      throw new CalError("로그인에 실패했어요. DingTalk에서 'CalDAV 계정 가져오기'를 다시 눌러 새 ID·비밀번호를 붙여넣어 주세요.", 401);
+      throw new CalError("로그인에 실패했어요. iSungrow에서 'CalDAV 계정 가져오기'를 다시 눌러 새 ID·비밀번호를 붙여넣어 주세요.", 401);
     const text = await res.text();
     if (text.length > 5_000_000) throw new CalError("일정이 너무 많아요. 기간을 줄여 주세요.");
     return { status: res.status, url: target, text };

@@ -10,6 +10,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.18.1",
+    date: "2026-12-04",
+    changes: ["캘린더 연결 칸 이름을 'iSungrow 캘린더 연결'로, 사내 메신저 아이콘 표시"],
+  },
+  {
     version: "2.18.0",
     date: "2026-12-04",
     changes: [

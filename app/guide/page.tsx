@@ -250,14 +250,14 @@ export default function GuidePage() {
             누르면 직접 고칠 수 있어요. 한글이 섞여 있으면 &lsquo;영어로 고쳐 주세요&rsquo;가 떠요.
           </p>
 
-          <h3 style={h3}>⑥ DingTalk 캘린더 연결 (실험실)</h3>
+          <h3 style={h3}>⑥ iSungrow 캘린더 연결 (실험실)</h3>
           <p style={p}>
-            검토 창의 <b>📅 DingTalk 캘린더 연결</b> 칸에서 내 일정을 불러오면, 결제 시간과 가까운 일정이 줄마다{" "}
+            검토 창의 <b>iSungrow 캘린더 연결</b> 칸에서 내 일정을 불러오면, 결제 시간과 가까운 일정이 줄마다{" "}
             <b>📅 후보</b>로 나와요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면 자동으로 채워요. 맞는 일정을 누르면 Description이 <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요.
             택시·교통비는 장소가 있으면 <b>Transportation to 목적지 - A (2026.12.08)</b>처럼 써요. 자동으로 채워진 것도 꼭 확인해 주세요.
           </p>
           <ol style={ul}>
-            <li>DingTalk에서 <b>Calendar</b> 탭으로 이동해요.</li>
+            <li>iSungrow에서 <b>Calendar</b> 탭으로 이동해요.</li>
             <li>좌측 하단 <b>캘린더 설정</b>을 눌러요.</li>
             <li><b>동기화</b> 탭을 선택해요.</li>
             <li><b>다른 캘린더로 동기화</b>를 선택해요.</li>
