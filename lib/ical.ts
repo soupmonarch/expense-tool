@@ -188,7 +188,8 @@ export function eventsFromIcs(icsList: string[], from: string, to: string): CalE
   // 반복 일정 원본(UID별)과 바뀐 회차(UID + RECURRENCE-ID 시각)를 모은다.
   const blocks: Props[] = [];
   for (const ics of icsList) {
-    const text = ics.replace(/\r?\n[ \t]/g, "");
+    // 서버마다 줄바꿈이 \r\n, \n, \r\r\n 등으로 달라서 하나로 맞춘 뒤, 접힌 줄을 편다.
+    const text = ics.replace(/\r+\n?/g, "\n").replace(/\n[ \t]/g, "");
     for (const m of text.matchAll(/BEGIN:VEVENT\r?\n([\s\S]*?)END:VEVENT/g)) {
       blocks.push(parseProps(m[1].replace(/BEGIN:VALARM[\s\S]*?END:VALARM\r?\n?/g, "")));
     }

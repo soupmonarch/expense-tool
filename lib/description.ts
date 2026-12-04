@@ -122,9 +122,65 @@ export function calendarDescription(
     const mode = purposeOf(row.category);
     text = placeOk ? `${mode} to ${loc} - ${who}` : `${mode} to meeting with ${who}`;
   } else if (row.category === "KR-Business Entertainment Expenses" || !PURPOSE[row.category]) {
-    text = `Meeting with ${who}`;
+    // 일정 제목에 점심·저녁이 있으면 그대로 살린다.
+    const meal = /dinner|저녁|晚餐|晚宴/i.test(ev.title) ? "Dinner" : /lunch|점심|午餐/i.test(ev.title) ? "Lunch" : "Meeting";
+    text = `${meal} with ${who}`;
   } else {
     text = `${purposeOf(row.category)} for meeting with ${who}`;
   }
   return withDate(text, row.date);
+}
+
+// 새로고침(↻) 버튼용: 같은 결제를 다른 모양의 영어 문장으로. 첫 번째가 기본 문장이다.
+// names 에는 한글·중국어 가맹점·일정 이름을 영어로 바꾼 값이 들어온다.
+export function descriptionVariants(
+  row: { category: string; merchant?: string; date?: string },
+  ev: { title: string; location?: string } | undefined,
+  names: Record<string, string> = {},
+): string[] {
+  const merchant = (row.merchant || "").replace(/\s+/g, " ").trim();
+  const shop = isEnglish(merchant) ? merchant : names[merchant] || "";
+  const at = shop && shop.length <= 40 ? shop : "";
+  const purpose = purposeOf(row.category);
+  const meal = row.category === "KR-Business Entertainment Expenses";
+  const list: string[] = [];
+  const add = (text: string) => list.push(withDate(text, row.date));
+
+  if (ev) {
+    list.push(calendarDescription(row, ev, names));
+    const who = names[ev.title] || counterpartOf(ev.title) || ev.title.trim();
+    const rawLoc = (ev.location || "").trim();
+    const loc = rawLoc && !isOnlineLocation(rawLoc) ? names[rawLoc] || rawLoc : "";
+    const when = /dinner|저녁|晚餐|晚宴/i.test(ev.title) ? "dinner" : /lunch|점심|午餐/i.test(ev.title) ? "lunch" : "";
+    if (TRAVEL_TO.has(row.category)) {
+      add(`${purpose} to meet ${who}`);
+      if (loc) add(`${purpose} to ${loc} for ${who} meeting`);
+      add(`Business trip ${purpose.toLowerCase()} - ${who}`);
+    } else if (meal) {
+      add(when ? `Business ${when} with ${who}` : `Business meeting with ${who}`);
+      add(`Meal expense for ${who} ${when || "meeting"}`);
+      if (at) add(`${when ? when[0].toUpperCase() + when.slice(1) : "Meeting"} with ${who} at ${at}`);
+      add(`Business entertainment - ${who}`);
+    } else {
+      add(`${purpose} - ${who} meeting`);
+      add(`${purpose} related to meeting with ${who}`);
+    }
+  } else {
+    list.push(defaultDescription(row));
+    if (meal) {
+      if (at) add(`Business meal at ${at}`);
+      add("Meal expense");
+      if (at) add(`Meal expense - ${at}`);
+      add("Business entertainment expense");
+    } else if (!row.category.startsWith("KR-")) {
+      if (at) add(`Business expense - ${at}`);
+      add("Business expense");
+    } else {
+      if (at) add(`${purpose} - ${at}`);
+      add(`${purpose} for business`);
+      if (at) add(`${purpose} at ${at}`);
+      add(`Business expense - ${purpose.toLowerCase()}`);
+    }
+  }
+  return [...new Set(list)];
 }

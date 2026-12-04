@@ -46,7 +46,7 @@ async function dav(base: URL, auth: string, method: string, url: URL, body: stri
       continue;
     }
     if (res.status === 401 || res.status === 403)
-      throw new CalError("로그인에 실패했어요. DingTalk에서 'CalDAV 가져오기'를 다시 눌러 새 사용자 이름·비밀번호를 붙여넣어 주세요.", 401);
+      throw new CalError("로그인에 실패했어요. DingTalk에서 'CalDAV 계정 가져오기'를 다시 눌러 새 ID·비밀번호를 붙여넣어 주세요.", 401);
     const text = await res.text();
     if (text.length > 5_000_000) throw new CalError("일정이 너무 많아요. 기간을 줄여 주세요.");
     return { status: res.status, url: target, text };
@@ -118,18 +118,33 @@ export async function POST(req: NextRequest) {
       .filter((x) => /<(?:[\w-]+:)?calendar[\s/>]/i.test(tags(x, "resourcetype")[0] || ""))
       .map((x) => new URL(unxml((tags(x, "href")[0] || "").trim()), listUrl));
 
-    // 서버 쪽 기간 필터는 넉넉히(앞뒤 하루) 걸고, 정확한 기간은 eventsFromIcs 가 다시 거른다.
+    // 서버 쪽 기간 필터는 넉넉히(앞뒤 한 달) 걸고, 정확한 기간은 eventsFromIcs 가 다시 거른다.
     const stamp = (d: string, shiftDays: number) =>
       new Date(Date.parse(d + "T00:00:00Z") + shiftDays * 86400000).toISOString().slice(0, 10).replace(/-/g, "") + "T000000Z";
-    const query = `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${stamp(from, -1)}" end="${stamp(to, 2)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    const query = (range: string) =>
+      `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">${range}</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    const ranged = query(`<c:time-range start="${stamp(from, -31)}" end="${stamp(to, 32)}"/>`);
 
+    // 문제를 찾기 위한 개수 기록 (일정 내용·계정 정보는 남기지 않는다)
+    const diag = { calendars: calendars.length, status: [] as number[], items: 0, received: 0, retried: false };
     const ics: string[] = [];
     for (const cal of calendars.slice(0, 20)) {
-      const res = await dav(base, auth, "REPORT", cal, query, 1);
-      for (const d of tags(res.text, "calendar-data")) ics.push(unxml(d));
+      let res = await dav(base, auth, "REPORT", cal, ranged, 1);
+      let data = tags(res.text, "calendar-data");
+      if (data.length === 0) {
+        // 기간 필터를 제대로 처리하지 못하는 서버 대비: 필터 없이 한 번 더
+        diag.retried = true;
+        res = await dav(base, auth, "REPORT", cal, query(""), 1);
+        data = tags(res.text, "calendar-data");
+      }
+      diag.status.push(res.status);
+      diag.items += tags(res.text, "response").length;
+      for (const d of data) ics.push(unxml(d));
     }
+    diag.received = ics.reduce((n, t) => n + (t.match(/BEGIN:VEVENT/g)?.length || 0), 0);
     const events = eventsFromIcs(ics, from, to);
-    return NextResponse.json({ calendars: calendars.length, events });
+    console.log("[calendar]", JSON.stringify({ ...diag, from, to, inRange: events.length }));
+    return NextResponse.json({ calendars: calendars.length, received: diag.received, events });
   } catch (e) {
     if (e instanceof CalError) return NextResponse.json({ error: e.message }, { status: e.status });
     // 원인 메시지에 계정 정보가 섞이지 않도록 일반 문구만 돌려준다.

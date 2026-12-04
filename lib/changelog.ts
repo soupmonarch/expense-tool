@@ -10,6 +10,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.18.0",
+    date: "2026-12-04",
+    changes: [
+      "검토 화면에서 항목 삭제 — 삭제한 결제는 엑셀과 영수증 PDF에서 빠지고 되돌릴 수 있어요",
+      "Description 옆 ↻ 버튼으로 다른 모양의 영어 문장 만들기",
+      "한글·중국어 일정 제목·장소와 직접 적은 설명을 자동으로 영어로 변환 (AI 사용)",
+      "DingTalk 캘린더·통신비 칸의 설명을 ⓘ 안으로 정리, DingTalk 계정 받는 순서 갱신",
+    ],
+  },
+  {
+    version: "2.17.1",
+    date: "2026-12-04",
+    changes: [
+      "DingTalk 일정 읽기 보강 — 일정이 0건으로 나오던 경우 해결",
+      "식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면 Description 자동 채움, 점심·저녁 일정은 'Lunch/Dinner with …'",
+    ],
+  },
+  {
     version: "2.17.0",
     date: "2026-12-03",
     changes: [
