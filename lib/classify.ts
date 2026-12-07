@@ -11,6 +11,7 @@ import type { ClassifiedTransaction, Transaction } from "./types";
 import { getLearnedMap, getLearnedGateways, normalizeMerchant } from "./store";
 import { isPaymentGateway, looksLikeGateway } from "./gateways";
 import { DEFAULT_AI_MODEL, isReasoningModel } from "./aiModel";
+import { recordAiUsage } from "./aiUsage";
 
 // Confidence below this -> we still apply the AI guess but flag it so the user
 // is asked to confirm in the review popup.
@@ -226,6 +227,7 @@ async function classifyByAI(
         { role: "user", content: user },
       ],
     } as any);
+    await recordAiUsage("classify", model, resp.usage);
     const parsed = JSON.parse(resp.choices[0]?.message?.content || "{}") as {
       results?: { id: number; category: string; confidence?: number }[];
     };

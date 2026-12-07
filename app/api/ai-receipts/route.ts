@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { DEFAULT_AI_MODEL, isReasoningModel } from "@/lib/aiModel";
+import { recordAiUsage } from "@/lib/aiUsage";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
         },
       ],
     } as any);
+    await recordAiUsage("receipt", model, resp.usage);
 
     const parsed = JSON.parse(resp.choices[0]?.message?.content || "{}") as {
       receipts?: unknown[];

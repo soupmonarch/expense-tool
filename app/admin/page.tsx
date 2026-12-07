@@ -9,6 +9,8 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { T } from "@/lib/theme";
 import { categoryLabel } from "@/lib/categoryLabels";
 import { historyLabel } from "@/lib/gateways";
+import AdminUsage from "@/components/AdminUsage";
+import type { AiUsageRow } from "@/lib/aiUsage";
 
 interface Item {
   d: string;
@@ -90,6 +92,8 @@ export default function AdminPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [openDl, setOpenDl] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"users" | "usage">("users");
+  const [aiUsage, setAiUsage] = useState<AiUsageRow[]>([]);
 
   async function load() {
     setErr(null);
@@ -101,6 +105,7 @@ export default function AdminPage() {
       return setState("login");
     }
     setUsers(data.users || []);
+    setAiUsage(data.aiUsage || []);
     setTotals(data.totals || { users: 0, downloads: 0, amount: 0 });
     setState("ready");
   }
@@ -178,11 +183,24 @@ export default function AdminPage() {
         <div style={headRow}>
           <div>
             <a href="/" style={back}>← 메인으로</a>
-            <h1 style={title}>관리자 · 사용자별 이용 내역</h1>
+            <h1 style={title}>관리자</h1>
           </div>
           <button style={ghostBtn} onClick={logout}>로그아웃</button>
         </div>
 
+        <div style={tabRow}>
+          <button style={tab === "users" ? tabOn : tabOff} aria-pressed={tab === "users"} onClick={() => setTab("users")}>
+            사용자별 내역
+          </button>
+          <button style={tab === "usage" ? tabOn : tabOff} aria-pressed={tab === "usage"} onClick={() => setTab("usage")}>
+            전체 사용량
+          </button>
+        </div>
+
+        {tab === "usage" ? (
+          <AdminUsage users={users} ai={aiUsage} />
+        ) : (
+        <>
         <div style={tiles}>
           <div style={tile}>
             <div style={tileN}>{fmt(totals.users)}</div>
@@ -343,6 +361,8 @@ export default function AdminPage() {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
     </main>
   );
@@ -400,6 +420,17 @@ const errBox: CSSProperties = {
   marginBottom: 10,
 };
 const headRow: CSSProperties = { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 14 };
+const tabRow: CSSProperties = { display: "flex", gap: 4, borderBottom: `1px solid ${T.divider}`, marginBottom: 16 };
+const tabOff: CSSProperties = {
+  padding: "8px 14px",
+  border: "none",
+  borderBottom: "2px solid transparent",
+  background: "none",
+  color: T.textMuted,
+  fontSize: 14,
+  cursor: "pointer",
+};
+const tabOn: CSSProperties = { ...tabOff, borderBottom: `2px solid ${T.primary}`, color: T.primary, fontWeight: 700 };
 const tiles: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10 };
 const tile: CSSProperties = { padding: "14px 12px", borderRadius: T.radius, background: T.surfaceAlt };
 const tileN: CSSProperties = { fontSize: 22, fontWeight: 700, color: T.text, fontVariantNumeric: "tabular-nums" };
