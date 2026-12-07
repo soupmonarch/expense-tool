@@ -239,6 +239,7 @@ export interface UsageItem {
   m: string; // 가맹점
   a: number; // 금액(원)
   c: string; // 분류
+  x?: string; // 엑셀 Description (관리자 전용)
 }
 
 export interface UsageSummary {

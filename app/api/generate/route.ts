@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
 import { fillForm, type FormRow } from "@/lib/fillTemplate";
+import { defaultDescription } from "@/lib/description";
 import {
   ALL_CATEGORIES,
   UNCLASSIFIED,
@@ -109,6 +110,11 @@ function cleanReceiptStat(raw: unknown): ReceiptStat | undefined {
   return stat;
 }
 
+// 화면에서 보낸 Description 을 한 줄, 최대 200자로 정리한다.
+function cleanDescription(v: unknown): string | undefined {
+  return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 200) : undefined;
+}
+
 // 사용 통계 저장(실패해도 다운로드는 계속).
 async function recordUsage(
   batchId: string,
@@ -127,7 +133,10 @@ async function recordUsage(
       const a = Number(r.amount) || 0;
       const cat = r.category && valid.has(r.category) ? r.category : UNCLASSIFIED;
       amount += a;
-      items.push({ d: String(r.date || "").slice(0, 20), m: String(r.merchant || "").slice(0, 80), a, c: cat });
+      const merchant = String(r.merchant || "");
+      // 엑셀에 실제로 들어가는 문장과 같게 남긴다 (lib/fillTemplate 의 기본 문장 규칙).
+      const x = cleanDescription(r.description) || defaultDescription({ category: cat, merchant, date: r.date });
+      items.push({ d: String(r.date || "").slice(0, 20), m: merchant.slice(0, 80), a, c: cat, x });
       payments[paymentKey(r, batchId, i)] = {
         m: paymentMonth(r.date) || fallbackMonth,
         a,
@@ -221,8 +230,7 @@ export async function POST(req: NextRequest) {
         amount: Number(r.amount) || 0,
         currency: r.currency || "KRW",
         category: r.category,
-        description:
-          typeof r.description === "string" ? r.description.replace(/\s+/g, " ").trim().slice(0, 200) : undefined,
+        description: cleanDescription(r.description),
       };
       const meta: RowMeta = {
         approval: r.approval || "",

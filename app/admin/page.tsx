@@ -15,6 +15,7 @@ interface Item {
   m: string;
   a: number;
   c: string;
+  x?: string;
 }
 interface Download {
   at: string;
@@ -282,7 +283,7 @@ export default function AdminPage() {
                                 <tr>
                                   <th style={th}>결제일</th>
                                   <th style={th}>가맹점</th>
-                                  <th style={th}>분류</th>
+                                  <th style={th}>분류 · Description</th>
                                   <th style={thR}>금액</th>
                                 </tr>
                               </thead>
@@ -291,7 +292,10 @@ export default function AdminPage() {
                                   <tr key={k}>
                                     <td style={td}>{it.d}</td>
                                     <td style={td}>{it.m}</td>
-                                    <td style={td}>{it.c === "UNCLASSIFIED" ? "미분류" : categoryLabel(it.c)}</td>
+                                    <td style={td}>
+                                      {it.c === "UNCLASSIFIED" ? "미분류" : categoryLabel(it.c)}
+                                      {it.x && <div style={descText}>{it.x}</div>}
+                                    </td>
                                     <td style={tdR}>{fmt(it.a)}원</td>
                                   </tr>
                                 ))}
@@ -454,4 +458,5 @@ const table: CSSProperties = { width: "100%", borderCollapse: "collapse", fontSi
 const th: CSSProperties = { textAlign: "left", padding: "6px 8px", borderBottom: `2px solid ${T.divider}`, color: T.textMuted, fontWeight: 600 };
 const thR: CSSProperties = { ...th, textAlign: "right" };
 const td: CSSProperties = { padding: "5px 8px", borderBottom: `1px solid ${T.divider}`, color: T.textSub };
-const tdR: CSSProperties = { ...td, textAlign: "right", fontVariantNumeric: "tabular-nums" };
+const descText: CSSProperties = { marginTop: 2, color: T.text, wordBreak: "break-word" };
+const tdR: CSSProperties = { ...td, textAlign: "right", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
