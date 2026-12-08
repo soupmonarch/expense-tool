@@ -27,6 +27,7 @@ interface Download {
   amount: number;
   ip: string;
   ua: string;
+  calendar?: string;
   receipt: { matched?: number; recognized?: number; pages?: number } | null;
   items: Item[] | null;
 }
@@ -70,6 +71,12 @@ function fmtAt(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+const CALENDAR_LABEL: Record<string, string> = { isungrow: "iSungrow" };
+// 이 사람이 다운로드할 때 연결해 둔 적 있는 캘린더 이름들
+function calendarsOf(u: User): string {
+  const kinds = new Set(u.downloads.map((d) => d.calendar).filter((c): c is string => !!c));
+  return [...kinds].map((c) => CALENDAR_LABEL[c] || c).join(", ");
 }
 function userTitle(u: User): string {
   if (u.names.length) return u.names.join(", ");
@@ -248,6 +255,7 @@ export default function AdminPage() {
                     {userIdLabel(u)}
                     {u.ips.length ? ` · ${u.ips.slice(0, 2).join(", ")}${u.ips.length > 2 ? " 외" : ""}` : ""}
                     {" · "}다운로드 {u.downloads.length}회 · 마지막 {fmtAt(u.last)}
+                    {calendarsOf(u) ? ` · 캘린더 ${calendarsOf(u)}` : ""}
                   </div>
                 </button>
               ))}
@@ -268,6 +276,8 @@ export default function AdminPage() {
                   <span>{cur.ips.join(", ") || "—"}</span>
                   <span style={infoK}>기기</span>
                   <span>{cur.uas.join(", ") || "—"}</span>
+                  <span style={infoK}>캘린더</span>
+                  <span>{calendarsOf(cur) || "연결 기록 없음"}</span>
                   <span style={infoK}>기간</span>
                   <span>{fmtAt(cur.first)} ~ {fmtAt(cur.last)}</span>
                   <span style={infoK}>합계</span>
@@ -290,6 +300,7 @@ export default function AdminPage() {
                         <span style={{ flex: 1, textAlign: "left", color: T.textSub }}>
                           {d.by || "이름 없음"} · {MODE_LABEL[d.mode] || "방식 기록 없음"} · {d.rows}건
                           {d.ip ? ` · ${d.ip}` : ""}
+                          {d.calendar ? ` · 📅 ${CALENDAR_LABEL[d.calendar] || d.calendar}` : ""}
                         </span>
                         <b>{fmt(d.amount)}원</b>
                       </button>

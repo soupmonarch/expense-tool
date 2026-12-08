@@ -250,6 +250,7 @@ export interface UsageSummary {
   ip?: string; // 접속 IP (v2.10.0~, 관리자 전용)
   device?: string; // 브라우저 기기 ID (v2.10.0~)
   ua?: string; // 기기 요약 예: "Windows · Edge" (v2.10.0~)
+  calendar?: string; // 연결한 캘린더 종류 예: "isungrow" (관리자 전용)
   items?: UsageItem[]; // 결제 항목 (v2.10.0~, 관리자 전용)
   rows: number;
   amount: number;

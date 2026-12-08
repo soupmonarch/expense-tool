@@ -238,6 +238,10 @@ export default function GuidePage() {
               <b style={{ color: T.success }}>🧾 영수증 매칭됨</b> — 이 줄의 영수증이 영수증 PDF에 순서대로 들어가요.
             </li>
             <li>
+              <b style={{ color: T.warning }}>⚠️ 영수증 확인</b> — 승인번호가 달라 가게 이름과 금액으로 맞춘 영수증이에요. 줄을
+              눌러 맞는 영수증인지 확인해 주세요.
+            </li>
+            <li>
               <b style={{ color: T.warning }}>⚠️ 영수증 없음</b> — 영수증 PDF에서 이 줄은 빠져요. 빠진 영수증을 추가로
               첨부해 주세요.
             </li>
@@ -281,6 +285,10 @@ export default function GuidePage() {
 
           <h3 style={h3}>⑦ 문장 다시 만들기와 항목 삭제</h3>
           <ul style={ul}>
+            <li>
+              직접 고친 문장은 다운로드할 때 <b>이 브라우저에</b> 기억돼요. 같은 가게가 다시 나오면{" "}
+              <b>📝 지난번</b> 버튼으로 보여 주고, 누르면 이번 날짜로 들어가요. ✕를 누르면 잊어요.
+            </li>
             <li>
               Description 오른쪽의 <b>↻</b>를 누르면 다른 모양의 영어 문장으로 바뀌어요. 직접 한글이나 중국어로 적어도 입력을
               마치면 영어로 바뀌어요.

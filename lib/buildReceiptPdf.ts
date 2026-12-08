@@ -18,6 +18,8 @@ import {
 export interface RowMeta {
   approval?: string; // 결제 승인번호
   merchant: string;
+  amount?: number; // 영수증에 찍혔을 원화 금액 (모르면 비움: 외화 등)
+  date?: string; // 결제일
   cancel?: { amount: number }; // 부분취소 행 → 취소 영수증도 같이 첨부
 }
 
@@ -34,6 +36,7 @@ export interface MatchPlan {
   matchedRows: number; // 영수증을 찾은 행 수
   missingRows: number; // 영수증을 못 찾은 행 수
   rowMatched: boolean[]; // 입력 행 순서대로 구매 영수증을 찾았는지 (화면 표시용)
+  rowByName: boolean[]; // 승인번호가 아니라 가맹점명으로 맞춘 행 (사용자 확인 필요)
   rowHalves: (Half[] | null)[]; // 입력 행 순서대로 붙일 영수증 조각 (미리보기용)
 }
 
@@ -57,22 +60,6 @@ export function matchReceipts(
     if (k && !byApproval.has(k)) byApproval.set(k, i);
   });
 
-  function takePurchase(meta: RowMeta): number {
-    const k = approvalKey(meta.approval || "");
-    if (k && byApproval.has(k)) {
-      const idx = byApproval.get(k)!;
-      if (!used.has(idx)) return idx;
-    }
-    // 폴백: 같은 가맹점명 + 승인번호 있는 미사용 영수증
-    const target = normalizeMerchant(meta.merchant);
-    for (let i = 0; i < receipts.length; i++) {
-      if (used.has(i)) continue;
-      if (!receipts[i].approval) continue;
-      if (normalizeMerchant(receipts[i].merchant) === target) return i;
-    }
-    return -1;
-  }
-
   function takeCancel(meta: RowMeta): number {
     if (!meta.cancel) return -1;
     const target = normalizeMerchant(meta.merchant);
@@ -91,18 +78,60 @@ export function matchReceipts(
     return best;
   }
 
-  function planFor(rows: RowMeta[]): MatchPlan {
+  // 구매 영수증 짝짓기.
+  // 1) 모든 행의 승인번호를 먼저 맞춘다 (이름으로 맞추는 행이 다른 행의 영수증을 가져가지 않게).
+  // 2) 남은 행만 가맹점명 + 금액으로 맞추고 '확인 필요'로 표시한다.
+  const all = [...expenseRows, ...travelRows];
+  const purchase: number[] = all.map(() => -1);
+  const byName: boolean[] = all.map(() => false);
+  all.forEach((meta, row) => {
+    const k = approvalKey(meta.approval || "");
+    const idx = k ? byApproval.get(k) : undefined;
+    if (idx !== undefined && !used.has(idx)) {
+      purchase[row] = idx;
+      used.add(idx);
+    }
+  });
+
+  const day = (d?: string) => String(d || "").replace(/[^0-9]/g, "").slice(0, 8);
+  const sameAmount = (meta: RowMeta, r: ReceiptInfo) =>
+    meta.amount !== undefined && r.amount > 0 && Math.abs(r.amount - meta.amount) <= 1;
+  // 확실한 조건부터: 금액+날짜 → 금액 → 금액을 비교할 수 없는 경우(영수증 금액을 못 읽음, 외화)
+  const rules: ((meta: RowMeta, r: ReceiptInfo) => boolean)[] = [
+    (meta, r) => sameAmount(meta, r) && !!day(meta.date) && day(meta.date) === day(r.date),
+    sameAmount,
+    (meta, r) => meta.amount === undefined || r.amount <= 0,
+  ];
+  // 영수증과 카드내역은 띄어쓰기가 자주 다르다("바다향 횟집" / "바다향횟집"). 금액을 함께 보므로 공백은 무시한다.
+  const nameKey = (name: string) => normalizeMerchant(name).replace(/\s/g, "");
+  for (const rule of rules) {
+    all.forEach((meta, row) => {
+      if (purchase[row] >= 0) return;
+      const target = nameKey(meta.merchant);
+      const idx = receipts.findIndex(
+        (r, i) => !used.has(i) && !!r.approval && !r.canceled && nameKey(r.merchant) === target && rule(meta, r),
+      );
+      if (idx >= 0) {
+        purchase[row] = idx;
+        byName[row] = true;
+        used.add(idx);
+      }
+    });
+  }
+
+  function planFor(rows: RowMeta[], offset: number): MatchPlan {
     const pages: Half[][] = [];
     const rowMatched: boolean[] = [];
+    const rowByName: boolean[] = [];
     const rowHalves: (Half[] | null)[] = [];
     let matched = 0;
     let missing = 0;
-    for (const meta of rows) {
+    rows.forEach((meta, i) => {
       const halves: Half[] = [];
-      const pIdx = takePurchase(meta);
+      const pIdx = purchase[offset + i];
       rowMatched.push(pIdx >= 0);
+      rowByName.push(byName[offset + i]);
       if (pIdx >= 0) {
-        used.add(pIdx);
         halves.push({
           page: receipts[pIdx].page,
           side: receipts[pIdx].side,
@@ -123,14 +152,25 @@ export function matchReceipts(
       }
       if (halves.length > 0) pages.push(halves);
       rowHalves.push(halves.length > 0 ? halves : null);
-    }
-    return { pages, matchedRows: matched, missingRows: missing, rowMatched, rowHalves };
+    });
+    return { pages, matchedRows: matched, missingRows: missing, rowMatched, rowByName, rowHalves };
   }
 
-  const expense = planFor(expenseRows);
-  const travel = planFor(travelRows);
+  const expense = planFor(expenseRows, 0);
+  const travel = planFor(travelRows, expenseRows.length);
   const leftover = receipts.filter((_, i) => !used.has(i));
   return { expense, travel, leftover };
+}
+
+// 행에서 영수증과 비교할 금액: 원화만, 부분취소는 취소 전 금액.
+export function receiptAmount(row: {
+  amount?: number;
+  currency?: string;
+  cancel?: { amount: number };
+}): number | undefined {
+  if (row.currency && row.currency !== "KRW") return undefined;
+  const v = Math.abs(Number(row.amount) || 0) + (row.cancel?.amount || 0);
+  return v > 0 ? v : undefined;
 }
 
 // plan 대로 원본 PDF를 잘라 새 PDF를 구성한다.

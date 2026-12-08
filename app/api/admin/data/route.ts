@@ -16,6 +16,7 @@ interface AdminDownload {
   amount: number;
   ip: string;
   ua: string;
+  calendar: string;
   receipt: unknown;
   items: UsageItem[] | null;
 }
@@ -81,6 +82,7 @@ export async function GET(req: NextRequest) {
         amount: b.amount || 0,
         ip: b.ip || "",
         ua: b.ua || "",
+        calendar: b.calendar || "",
         receipt: b.receipt || null,
         items: b.items || null,
       });

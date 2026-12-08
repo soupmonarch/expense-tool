@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.19.0",
+    date: "2026-12-08",
+    changes: [
+      "영수증 짝짓기 개선 — 승인번호를 먼저 모두 맞추고, 가게 이름으로 맞출 때는 금액도 같아야 붙여요",
+      "가게 이름으로 맞춘 줄에는 '영수증 확인' 표시",
+      "직접 고친 Description을 이 브라우저가 기억해, 같은 가게가 나오면 제안",
+    ],
+  },
+  {
     version: "2.18.1",
     date: "2026-12-04",
     changes: ["캘린더 연결 칸 이름을 'iSungrow 캘린더 연결'로, 사내 메신저 아이콘 표시"],

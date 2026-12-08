@@ -12,6 +12,7 @@ import JSZip from "jszip";
 import type { ParsedReceipts, ReceiptInfo } from "./parseReceipts";
 import {
   matchReceipts,
+  receiptAmount,
   renderReceiptPdf,
   type RowMeta,
 } from "./buildReceiptPdf";
@@ -210,6 +211,9 @@ export interface ClaimRowLike {
   merchant: string;
   category: string;
   approval?: string;
+  amount?: number;
+  currency?: string;
+  date?: string;
   cancel?: { amount: number };
 }
 
@@ -226,6 +230,8 @@ function splitRowMeta(rows: ClaimRowLike[]): {
     const meta: RowMeta = {
       approval: r.approval || "",
       merchant: r.merchant,
+      amount: receiptAmount(r),
+      date: r.date,
       cancel: r.cancel,
     };
     if (

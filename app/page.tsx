@@ -28,8 +28,17 @@ import {
   receiptStats,
 } from "@/lib/receiptsClient";
 import type { ParsedReceipts } from "@/lib/parseReceipts";
-import { matchReceipts, type Half, type RowMeta } from "@/lib/buildReceiptPdf";
+import { matchReceipts, receiptAmount, type Half, type RowMeta } from "@/lib/buildReceiptPdf";
 import { normalizeMerchant } from "@/lib/normalize";
+import {
+  forgetDesc,
+  loadDescMemory,
+  rememberDesc,
+  rememberedFor,
+  saveDescMemory,
+  withRowDate,
+  type DescMemory,
+} from "@/lib/descMemory";
 import CategoryPicker from "@/components/CategoryPicker";
 import InfoTip from "@/components/InfoTip";
 import Logo from "@/components/Logo";
@@ -198,6 +207,9 @@ export default function Home() {
   const [descVariant, setDescVariant] = useState<Record<number, number>>({}); // ↻ 를 누른 횟수
   const [descBusy, setDescBusy] = useState<number | null>(null); // 영어로 바꾸는 중인 행
   const askedRef = useRef<Set<string>>(new Set()); // 자동 번역을 이미 요청한 글
+  // 직접 고친 Description 을 가맹점별로 이 브라우저에 기억해 다음에 제안한다
+  const [descMemory, setDescMemory] = useState<DescMemory>({});
+  useEffect(() => setDescMemory(loadDescMemory()), []);
   // 검토 화면에서 삭제한 행 id: 엑셀·영수증 PDF·합계에서 뺀다 (되돌리기 가능)
   const [removedIds, setRemovedIds] = useState<number[]>([]);
   // 실험실: iSungrow(DingTalk) 캘린더 (비밀번호는 화면 메모리에만, 저장하지 않음)
@@ -1066,6 +1078,7 @@ export default function Home() {
           by,
           mode,
           device: getDeviceId(),
+          calendar: calEvents ? "isungrow" : "",
         }),
       });
       if (!res.ok) {
@@ -1097,6 +1110,14 @@ export default function Home() {
       a.download = "expense_claims.zip";
       a.click();
       URL.revokeObjectURL(url);
+      // 이번에 직접 고친 영어 Description 은 다음에 같은 가맹점에서 제안한다.
+      let memory = loadDescMemory();
+      for (const row of payload) {
+        const edited = row.id !== undefined ? descEdits[row.id]?.trim() : "";
+        if (edited && isEnglish(edited)) memory = rememberDesc(memory, row.merchant, edited);
+      }
+      saveDescMemory(memory);
+      setDescMemory(memory);
       setDone(true);
     } catch (err: any) {
       setError(err?.message || "Download failed");
@@ -1150,6 +1171,8 @@ export default function Home() {
     list.map((p) => ({
       approval: p.approval || "",
       merchant: p.merchant,
+      amount: receiptAmount(p),
+      date: p.date,
       cancel: p.cancel,
     }));
   const receiptMatch =
@@ -1162,6 +1185,11 @@ export default function Home() {
       : null;
   const receiptMissing = receiptMatch
     ? receiptMatch.expense.missingRows + receiptMatch.travel.missingRows
+    : 0;
+
+  // 승인번호가 아니라 가게 이름으로 맞춰서 사용자가 확인해야 하는 줄 수
+  const receiptToCheck = receiptMatch
+    ? [...receiptMatch.expense.rowByName, ...receiptMatch.travel.rowByName].filter(Boolean).length
     : 0;
 
   // 행 id → 엑셀 위치(Expense/Travel 몇 번째)와 붙을 영수증 조각
@@ -1335,6 +1363,33 @@ export default function Home() {
         {calPick[id] === undefined && descEdits[id] === undefined && autoPick(p) && (
           <div style={calAutoNote}>📅 일정으로 자동 채웠어요. 아니면 파란 일정을 눌러 해제하세요.</div>
         )}
+        {rememberedFor(descMemory, p.merchant)
+          .filter((t) => withRowDate(t, p.date) !== value)
+          .map((t) => (
+            <div key={t} style={memoRow}>
+              <button
+                type="button"
+                style={calChip}
+                title="지난번에 직접 고친 문장을 이번 날짜로 넣어요"
+                onClick={() => setDescEdits((prev) => ({ ...prev, [id]: withRowDate(t, p.date) }))}
+              >
+                📝 지난번: {t}
+              </button>
+              <button
+                type="button"
+                style={memoForget}
+                title="이 문장 잊기"
+                aria-label="기억한 문장 지우기"
+                onClick={() => {
+                  const next = forgetDesc(descMemory, p.merchant, t);
+                  saveDescMemory(next);
+                  setDescMemory(next);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         {cands.length > 0 && (
           <div style={calChips}>
             {cands.map((e) => {
@@ -1376,6 +1431,7 @@ export default function Home() {
     matched?: boolean[],
     group?: "expense" | "travel",
   ) {
+    const byName = group && receiptMatch ? receiptMatch[group].rowByName : undefined;
     return (
       <div style={finalSection}>
         <div style={finalHeader}>
@@ -1432,9 +1488,11 @@ export default function Home() {
                 </div>
               )}
               {matched && (
-                <div style={matched[i] ? receiptOk : receiptMissingText}>
+                <div style={!matched[i] ? receiptMissingText : byName?.[i] ? receiptCheck : receiptOk}>
                   {matched[i]
-                    ? "🧾 영수증 매칭됨"
+                    ? byName?.[i]
+                      ? "⚠️ 영수증 확인 — 승인번호가 달라 가게 이름으로 맞췄어요. 눌러서 확인해 주세요"
+                      : "🧾 영수증 매칭됨"
                     : "⚠️ 영수증 없음 — 영수증 PDF에서 이 항목은 빠져요"}
                 </div>
               )}
@@ -1979,7 +2037,13 @@ export default function Home() {
                     {fmt(finalExpense.length)} · Travel{" "}
                     {fmt(receiptMatch.travel.matchedRows)}/
                     {fmt(finalTravel.length)}
-                    {receiptMissing === 0 ? " ✅" : ""}
+                    {receiptToCheck > 0 ? (
+                      <span style={receiptCheck}> · 확인 {fmt(receiptToCheck)}건</span>
+                    ) : receiptMissing === 0 ? (
+                      " ✅"
+                    ) : (
+                      ""
+                    )}
                   </div>
                 )}
               </div>
@@ -3090,6 +3154,16 @@ const phoneAddBtn: CSSProperties = {
 };
 const finalSection: CSSProperties = { marginTop: 12 };
 const receiptOk: CSSProperties = { fontSize: 11.5, color: T.success };
+const memoRow: CSSProperties = { display: "flex", alignItems: "center", gap: 2, marginTop: 4 };
+const memoForget: CSSProperties = {
+  border: "none",
+  background: "none",
+  color: T.textFaint,
+  fontSize: 11,
+  cursor: "pointer",
+  padding: "2px 4px",
+};
+const receiptCheck: CSSProperties = { fontSize: 12, color: T.warning, fontWeight: 600 };
 const receiptMissingText: CSSProperties = {
   fontSize: 11.5,
   color: T.danger,
