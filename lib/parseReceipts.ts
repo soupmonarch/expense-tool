@@ -18,6 +18,7 @@
 // (예: "승","인","번","호"). 따라서 조각들을 공백 없이 이어 붙인 뒤 매칭한다.
 
 import type { Transaction } from "./types";
+import { alipayShop } from "./gateways";
 
 // PDF 좌표계(원점=왼쪽 아래) 기준 crop 영역
 export interface ReceiptBox {
@@ -36,6 +37,7 @@ export interface ReceiptInfo {
   date?: string; // 거래일시의 날짜 (예: 2026.03.27)
   time?: string; // 거래일시의 시각 (HH:mm)
   canceled: boolean; // 취소/환불 영수증이면 true
+  currency?: string; // 해외 결제 전표의 둘째 금액 줄 통화(USD, CNY …). 국내 전표에는 없다
   hasContent: boolean;
   box?: ReceiptBox; // 그리드형: 이 영수증의 crop 영역(없으면 좌/우 반쪽 전체)
 }
@@ -65,6 +67,18 @@ function num(s: string): number {
   return isNaN(n) ? 0 : n;
 }
 
+// 해외 결제 전표는 원화 아래에 "22.00 USD" 처럼 현지 금액이 한 줄 더 찍힌다.
+// 해외 가맹점이 원화로 청구한 경우도 "159,000.00 KRW" 로 찍힌다.
+const CODES = "USD|CNY|RMB|JPY|EUR|HKD|TWD|VND|THB|SGD|GBP|AUD|CAD|PHP|MYR|IDR|INR|AED|CHF|MOP";
+const FOREIGN_AMOUNT = new RegExp(
+  `\\d\\s*(${CODES})(?![A-Z])|(?<![A-Z])(${CODES})\\s*\\d|\\.\\d{2}\\s*(KRW)`,
+);
+
+export function foreignCurrency(text: string): string | undefined {
+  const m = String(text || "").match(FOREIGN_AMOUNT);
+  return m ? m[1] || m[2] || m[3] : undefined;
+}
+
 // ---------------------------------------------------------------------------
 // 라벨형(기존 양식): 공백을 제거해 이어 붙인 한 면의 텍스트에서 필드를 뽑는다.
 // ---------------------------------------------------------------------------
@@ -75,6 +89,7 @@ function extractFields(joined: string): {
   date?: string;
   time?: string;
   canceled: boolean;
+  currency?: string;
 } {
   let approval = "";
   const am = joined.match(/승인번호([0-9]{4,12})/);
@@ -111,7 +126,10 @@ function extractFields(joined: string): {
     negative ||
     /(신용취소|매입취소|승인취소|취소승인|매출취소|환불)/.test(joined);
 
-  return { approval, merchant, amount, date, time, canceled };
+  // 가맹점명·주소를 잘못 읽지 않도록 거래금액 ~ 부가세 사이만 본다.
+  const currency = foreignCurrency(joined.match(/거래금액(.{0,60}?)(부가세|봉사료|가맹점명|$)/)?.[1] ?? "");
+
+  return { approval, merchant, amount, date, time, canceled, currency };
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +149,7 @@ export function extractFieldsFromOcr(text: string): {
   date?: string;
   time?: string;
   canceled: boolean;
+  currency?: string;
   hasContent: boolean;
 } {
   const lines = String(text || "")
@@ -174,7 +193,7 @@ export function extractFieldsFromOcr(text: string): {
   let end = find(/(부가세|VAT|봉사료|CASHBACK)/i, start);
   if (end < 0) end = lines.length;
   for (let i = start; i < end && !amount; i++) {
-    if (/USD|EUR|JPY|CNY/i.test(lines[i])) continue;
+    if (foreignCurrency(lines[i]) && !lines[i].includes("원")) continue;
     const m = lines[i].match(KRW);
     if (m) {
       amount = Math.abs(num(m[2]));
@@ -201,7 +220,9 @@ export function extractFieldsFromOcr(text: string): {
   const typeLine = ti >= 0 ? lines[ti] : "";
   const canceled = negative || /(취소|환불)/.test(typeLine);
 
-  return { approval, merchant, amount, date, time, canceled, hasContent };
+  const currency = foreignCurrency(lines.slice(start, end).join("\n"));
+
+  return { approval, merchant, amount, date, time, canceled, currency, hasContent };
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +360,7 @@ function parseGridReceipts(
       date,
       time,
       canceled,
+      currency: seg.map((l) => foreignCurrency(l.t)).find(Boolean),
       hasContent: true,
       box,
     });
@@ -452,6 +474,7 @@ export async function parseReceiptPdf(
           date: f.date,
           time: f.time,
           canceled: f.canceled,
+          currency: f.currency,
           hasContent: true,
         });
       }
@@ -492,7 +515,8 @@ export function receiptsToTransactions(receipts: ReceiptInfo[]): Transaction[] {
       amount: amt,
       rawAmount: r.canceled ? -amt : amt,
       currency: "KRW",
-      isForeign: false,
+      // 외화 줄이 있거나 알리페이(중국 출장) 결제면 해외. 양식의 통화는 항상 원화다.
+      isForeign: !!r.currency || alipayShop(r.merchant || "") !== null,
       canceled: r.canceled,
       approval: r.approval || undefined,
     };

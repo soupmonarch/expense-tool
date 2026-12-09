@@ -22,6 +22,7 @@ interface AiReceipt {
   merchant: string;
   amount: number;
   canceled: boolean;
+  currency?: string;
   date: string;
   time: string;
   box: number[] | null;
@@ -140,7 +141,8 @@ export async function aiReceiptPages(
   async function readPage(p: number) {
     const page = await doc.getPage(p + 1);
     const base = page.getViewport({ scale: 1 });
-    const key = `${fileHash}:${p}`;
+    // 읽는 항목이 바뀌면 끝의 번호를 올려, 예전에 저장한 결과는 다시 쓰지 않는다.
+    const key = `${fileHash}:${p}:2`;
     let receipts: AiReceipt[] | null = cache[key]?.receipts ?? null;
     if (receipts) {
       result.cachedPages++;
@@ -203,6 +205,7 @@ export async function aiReceiptPages(
         date: normDate(r.date),
         time: normTime(r.time),
         canceled: !!r.canceled,
+        ...(r.currency ? { currency: r.currency } : {}),
         hasContent: true,
         ...(placed.box ? { box: placed.box } : {}),
       });

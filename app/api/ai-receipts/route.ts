@@ -20,6 +20,7 @@ const SYSTEM_PROMPT = [
   '- approval: the card approval number (승인번호) digits only, or "" if none is printed',
   "- merchant: the merchant name (가맹점명/상호) exactly as printed; join it if wrapped onto two lines",
   "- amount: the total charged in KRW (거래금액/합계/결제금액) as a positive integer. For foreign transactions use the KRW amount, never the USD/foreign amount",
+  '- currency: foreign slips print a second amount line under the KRW total (e.g. "22.00 USD", "100.00 CNY", "159,000.00 KRW"). Return the 3-letter code of that line, or "" if there is no such line',
   "- canceled: true if it is a cancellation/refund (취소, 환불, 매입취소) or the amount is printed negative",
   '- date: transaction date as "YYYY.MM.DD", time: "HH:mm" (24h), or "" if missing',
   "- box: [x0, y0, x1, y1] the area covering the whole receipt as fractions 0..1 of the page width/height, origin top-left",
@@ -75,6 +76,7 @@ export async function POST(req: NextRequest) {
         merchant: String(r.merchant ?? "").trim().slice(0, 120),
         amount: Math.abs(Math.round(Number(String(r.amount ?? "").replace(/[^0-9.\-]/g, "")) || 0)),
         canceled: r.canceled === true || String(r.amount ?? "").trim().startsWith("-"),
+        currency: /^[A-Z]{3}$/.test(String(r.currency ?? "")) ? String(r.currency) : "",
         date: String(r.date ?? "").trim().slice(0, 10),
         time: String(r.time ?? "").trim().slice(0, 5),
         box:

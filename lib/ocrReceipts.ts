@@ -98,6 +98,7 @@ export async function ocrReceiptPages(
           date: f.date,
           time: f.time,
           canceled: f.canceled,
+          currency: f.currency,
           hasContent: true,
         });
       }

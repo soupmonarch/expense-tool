@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.20.1",
+    date: "2026-12-09",
+    changes: [
+      "영수증 PDF만 올려도 해외 결제를 알아봐요 — 외화 금액(USD, CNY 등)이 찍혔거나 ALIPAY*·ALP* 결제면 해외출장으로 분류 (금액은 원화 그대로)",
+    ],
+  },
+  {
     version: "2.20.0",
     date: "2026-12-09",
     changes: [
