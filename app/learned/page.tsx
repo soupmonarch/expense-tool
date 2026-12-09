@@ -7,6 +7,7 @@ import { categoryLabel } from "@/lib/categoryLabels";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { EXPENSE_CATEGORIES, TRAVEL_CATEGORIES } from "@/lib/categories";
 import { PSP_MARK, historyLabel } from "@/lib/gateways";
+import MerchantRanking from "@/components/MerchantRanking";
 
 interface Gateway {
   merchant: string;
@@ -480,6 +481,8 @@ export default function LearnedPage() {
             <div style={statL}>Travel</div>
           </div>
         </div>
+
+        <MerchantRanking />
 
         <div style={addBox}>
           <div style={addTitle}>+ 새 항목 추가</div>

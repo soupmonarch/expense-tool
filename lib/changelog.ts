@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.20.0",
+    date: "2026-12-09",
+    changes: [
+      "학습 데이터 화면에 가맹점 랭킹 (많이 결제한 곳 · 많이 검토한 곳)",
+      "ALIPAY*·ALP* 뒤에 가게 이름이 있으면 결제대행사로 보지 않고 자동 분류·학습 (MEITUAN, QRCode 등은 매번 확인)",
+      "Description의 가게 이름에서 'ALIPAY*'·'ALP*'를 빼고 뒤의 이름만 넣어요 (예: ALIPAY*MEITUAN → MEITUAN)",
+    ],
+  },
+  {
     version: "2.19.0",
     date: "2026-12-08",
     changes: [

@@ -111,7 +111,7 @@ export const RULES: Rule[] = [
   },
   // Other transportation (train, taxi, transit)
   {
-    keywords: ["ktx", "코레일", "korail", "srt", "철도승차권", "기차", "열차", "택시", "taxi", "카카오t", "kakao t", "우티", "uber", "지하철", "subway", "고속버스", "시외버스", "티머니", "grab"],
+    keywords: ["ktx", "코레일", "korail", "srt", "철도승차권", "기차", "열차", "택시", "taxi", "카카오t", "kakao t", "우티", "uber", "지하철", "subway", "고속버스", "시외버스", "티머니", "grab", "didi", "railway"],
     group: "travel",
     travelSubtype: "transport",
   },

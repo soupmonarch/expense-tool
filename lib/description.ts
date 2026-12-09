@@ -3,6 +3,8 @@
 //   캘린더:    "Meeting with A (2026.12.01)", "Transportation to Gangnam Station - A (2026.12.01)"
 // 브라우저(검토 화면)와 서버(엑셀 생성)가 같이 쓰므로 Node 전용 기능을 쓰지 않는다.
 
+import { alipayShop, hasNoMeaning } from "./gateways";
+
 const PURPOSE: Record<string, string> = {
   "KR-Tax and Surcharge - Other": "Tax and surcharge",
   "KR-Employee Training - External Training": "External training",
@@ -72,6 +74,16 @@ export function isEnglish(s: string): boolean {
   return /[A-Za-z]/.test(s) && !/[^\x20-\x7EÀ-ɏ]/.test(s);
 }
 
+// Description 에 쓸 가게 이름. 중국 출장 결제는 "ALIPAY*MEITUAN", "ALP*DIDI TAXI" 처럼 찍히므로
+// 앞의 알리페이 표시는 빼고, 뜻 없는 이름(QRCode7032 등)은 아예 넣지 않는다.
+// (엑셀의 가맹점명, 영수증 짝짓기에는 원래 이름을 그대로 쓴다)
+export function shopName(merchant?: string): string {
+  const full = String(merchant || "").replace(/\s+/g, " ").trim();
+  const shop = alipayShop(full);
+  if (shop === null) return full;
+  return hasNoMeaning(shop) ? "" : shop;
+}
+
 export function purposeOf(category: string): string {
   if (PURPOSE[category]) return PURPOSE[category];
   if (!category.startsWith("KR-")) return "Expense"; // 미분류
@@ -86,7 +98,7 @@ function withDate(text: string, date?: string): string {
 
 // 캘린더 없이 쓰는 기본 문장
 export function defaultDescription(row: { category: string; merchant?: string; date?: string }): string {
-  const merchant = (row.merchant || "").replace(/\s+/g, " ").trim();
+  const merchant = shopName(row.merchant);
   let text = purposeOf(row.category);
   if (merchant && isEnglish(merchant) && merchant.length <= 30) text += ` - ${merchant}`;
   return withDate(text, row.date);
@@ -138,7 +150,7 @@ export function descriptionVariants(
   ev: { title: string; location?: string } | undefined,
   names: Record<string, string> = {},
 ): string[] {
-  const merchant = (row.merchant || "").replace(/\s+/g, " ").trim();
+  const merchant = shopName(row.merchant);
   const shop = isEnglish(merchant) ? merchant : names[merchant] || "";
   const at = shop && shop.length <= 40 ? shop : "";
   const purpose = purposeOf(row.category);

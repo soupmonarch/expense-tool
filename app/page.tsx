@@ -50,6 +50,7 @@ import {
   descriptionVariants,
   isEnglish,
   isOnlineLocation,
+  shopName,
 } from "@/lib/description";
 import type { CalEvent } from "@/lib/ical";
 
@@ -850,7 +851,7 @@ export default function Home() {
   // ↻: 다른 모양의 문장으로. 가맹점명이 한글·중국어면 영어 상호를 받아 와서 함께 쓴다.
   async function regenerateDesc(p: Payload) {
     const id = p.id as number;
-    const merchant = (p.merchant || "").replace(/\s+/g, " ").trim();
+    const merchant = shopName(p.merchant);
     if (merchant && !isEnglish(merchant) && !calNames[merchant]) {
       setDescBusy(id);
       try {
