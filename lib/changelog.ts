@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.20.2",
+    date: "2026-12-11",
+    changes: [
+      "검토창 바깥을 눌러도 창이 닫히지 않아요 (실수로 닫혀 작업이 날아가는 일 방지, 안의 '닫기' 버튼으로 닫아요)",
+    ],
+  },
+  {
     version: "2.20.1",
     date: "2026-12-09",
     changes: [

@@ -1960,7 +1960,9 @@ export default function Home() {
       </div>
 
       {finalOpen && rows && (
-        <div style={overlay} onClick={() => setFinalOpen(false)}>
+        // 바깥을 눌러도 닫히지 않는다(작업 중 실수로 닫히면 처음부터 다시 해야 하므로).
+        // 닫으려면 창 안의 "닫기" 버튼을 쓴다.
+        <div style={overlay}>
           <div
             style={{
               ...modal,
