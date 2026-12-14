@@ -202,6 +202,7 @@ export async function POST(req: NextRequest) {
         needsManual,
         noLearn: !!t.noLearn,
         suspectGateway: !!t.suspectGateway,
+        summary: t.summary ?? "",
       };
     });
 

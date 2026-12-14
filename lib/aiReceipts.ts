@@ -18,6 +18,7 @@ const CACHE_KEY = "expense_tool_ai_receipt_cache";
 const CACHE_MAX = 80; // 저장해 둘 페이지 결과 수
 
 interface AiReceipt {
+  summary?: string;
   card?: boolean;
   docNo?: string;
   amountCurrency?: string;
@@ -46,6 +47,7 @@ interface AiPage {
   toll?: {
     items: { date: string; time: string; amount: number }[];
     statementTotal: number;
+    statementCount?: number;
   } | null;
 }
 
@@ -243,6 +245,7 @@ export async function aiReceiptPages(
         total: data.toll.items.reduce((s, x) => s + x.amount, 0),
         items: data.toll.items,
         statementTotal: data.toll.statementTotal || 0,
+        statementCount: data.toll.statementCount || 0,
         date: data.toll.items.map((x) => normDate(x.date) || "").sort().pop() || undefined,
       });
       continue;
@@ -268,6 +271,7 @@ export async function aiReceiptPages(
         ...(r.currency ? { currency: r.currency } : {}),
         ...(amountCurrency ? { amountCurrency } : {}),
         ...(nonCard ? { nonCard: true } : {}),
+        ...(r.summary ? { summary: r.summary } : {}),
         hasContent: true,
         ...(placed.box ? { box: placed.box } : {}),
       });

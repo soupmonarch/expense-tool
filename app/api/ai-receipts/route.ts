@@ -33,12 +33,13 @@ const SYSTEM_PROMPT = [
   '- amount and amountCurrency: if a KRW amount (원, KRW) is printed, amount is that KRW total as a positive integer and amountCurrency is "KRW" (for foreign card slips use the KRW line, never the foreign amount). If NO KRW amount is printed at all (e.g. a Chinese invoice in ¥/元), amount is the total in the printed currency with decimals and amountCurrency is its 3-letter code (CNY for ¥/元/RMB, QAR, USD, SGD …)',
   '- currency: foreign card slips print a second amount line under the KRW total (e.g. "22.00 USD", "100.00 CNY", "159,000.00 KRW"). Return the 3-letter code of that line, or ""',
   "- canceled: true only for a cancellation/refund (취소, 환불, 退款, refund) or a negative amount on a card slip. In payment apps a normal payment is shown with a minus sign — that is NOT a refund",
-  '- date: payment date as "YYYY.MM.DD" (for invoices the issue date), time: "HH:mm" (24h), or "" if missing',
+  '- date: payment date as "YYYY.MM.DD" (for invoices the issue date; for flight itineraries/e-tickets the departure date of the first flight), time: "HH:mm" (24h), or "" if missing',
+  '- summary: a short English phrase (max 60 chars) saying what was paid for, usable as an expense description, without the date. e.g. "Flight Doha-Shanghai (Qatar Airways QR870)", "Dinner at Hefei Jinshang Catering", "Hotel 2 nights - Hilton Doha", "Taxi". Use "" for a plain card slip whose merchant name already says it',
   "- box: [x0, y0, x1, y1] the area covering the whole receipt as fractions 0..1 of the page width/height, origin top-left",
   "",
-  'For kind "phone", return phone: {carrier (English, e.g. "KT", "China Unicom"), period: the usage month "YYYY.MM", total: the total amount billed on this bill (총청구요금 / 合计) as a number, roaming: the sum of all international roaming charges (국제로밍) included in that total, 0 if none, currency: 3-letter code of the bill, date: issue or due date "YYYY.MM.DD"}',
+  'For kind "phone", return phone: {carrier (English, e.g. "KT", "China Unicom"), period: the BILLING month "YYYY.MM" — the month the bill is for (청구월, e.g. "2026년9월 요금" → 2026.09; 账期 202607 → 2026.07), NOT the invoice issue date, total: the total amount billed on this bill (총청구요금 / 合计) as a number, roaming: the sum of all international roaming charges (국제로밍) included in that total, 0 if none, currency: 3-letter code of the bill, date: issue or due date "YYYY.MM.DD"}',
   "",
-  'For kind "toll", return toll: {items: every individual toll receipt on the page as {date "YYYY.MM.DD", time "HH:mm", amount integer KRW actually paid}, statementTotal: the overall total if the page prints a summary like "총: 25건/87320원", else 0}',
+  'For kind "toll", return toll: {items: every individual toll receipt on the page as {date "YYYY.MM.DD", time "HH:mm", amount integer KRW actually paid}, statementTotal: the overall total if the page prints a summary like "총: 25건/87320원", else 0, statementCount: the number of receipts in that summary (25 in the example), else 0}',
   "",
   "Do not invent values. Ignore card numbers and personal data other than the fields above.",
   'Respond with JSON only: {"kind": "...", "receipts": [...], "phone": {...} or null, "toll": {...} or null}.',
@@ -114,6 +115,7 @@ export async function POST(req: NextRequest) {
           currency: code3(r.currency),
           date: str(r.date, 10),
           time: str(r.time, 5),
+          summary: str(r.summary, 80),
           box:
             Array.isArray(r.box) && r.box.length === 4 && r.box.every((v) => typeof v === "number")
               ? (r.box as number[])
@@ -139,6 +141,7 @@ export async function POST(req: NextRequest) {
             .map((x) => ({ date: str(x.date, 10), time: str(x.time, 5), amount: Math.round(Math.abs(num(x.amount))) }))
             .filter((x) => x.amount > 0),
           statementTotal: Math.round(Math.abs(num(tl.statementTotal))),
+          statementCount: Math.round(Math.abs(num(tl.statementCount))),
         }
       : null;
 

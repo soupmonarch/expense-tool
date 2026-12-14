@@ -78,6 +78,7 @@ interface Row {
   needsManual: boolean;
   noLearn: boolean;
   suspectGateway: boolean;
+  summary?: string; // AI 가 영수증에서 읽은 '무엇을 샀는지' (Description 첫 후보)
   // AI가 높은 확신도로 자동 분류해 팝업 없이 지나갔을 항목. 검토 팝업의
   // 'AI 자동 분류 확인' 칸에 보여 주고, 확인되면 false 로 바꾼다(클라이언트 전용).
   aiCheck?: boolean;
@@ -147,6 +148,7 @@ interface PhoneItem {
   category: string;
   auto?: boolean;
   note?: string;
+  description?: string; // 자동 행의 엑셀 Description
 }
 
 // 캘린더 일정 구분용 키
@@ -314,6 +316,7 @@ export default function Home() {
     category: p.category || PHONE_CATEGORY,
     approval: "",
     source: p.auto ? "auto" : "manual",
+    ...(p.auto && p.description ? { description: p.description } : {}),
   }));
   // 실제로 AI 를 쓰는지: 사용자가 OCR 을 고르지 않았고 서버에 AI 키가 있을 때
   const useAiReader = aiReceipt && aiInfo?.available !== false;
@@ -422,6 +425,15 @@ export default function Home() {
     return { list, main, withYear, from: dates[0] || "", to: dates[dates.length - 1] || "" };
   }, [rows]);
   const mixedMonths = monthInfo.list.length > 1;
+  // 기준 달이 아닌 결제 (안내 칸에서 펼쳐 보기)
+  const otherMonthRows = useMemo(
+    () =>
+      (rows || []).filter((r) => {
+        const m = monthOf(r.date);
+        return m && m !== monthInfo.main && !removedIds.includes(r.id);
+      }),
+    [rows, monthInfo.main, removedIds],
+  );
 
   const reviewRows = useMemo(
     () => (rows || []).filter((r) => r.needsReview && inMonth(r.date) && !removedIds.includes(r.id)),
@@ -650,6 +662,7 @@ export default function Home() {
           category: d.category,
           auto: true,
           note: d.note,
+          description: d.description,
         });
       }
       if (!cancelled) setPhoneItems((prev) => [...prev.filter((p) => !p.auto), ...items]);
@@ -779,6 +792,38 @@ export default function Home() {
       setLoading(false);
       setProgress(null);
     }
+  }
+
+  // '어느 항목에도 맞지 않은 영수증'을 사용자가 고르면 새 행으로 넣는다 (분류는 확인 필요로).
+  function addLeftoverReceipt(lo: ParsedReceipts["receipts"][number]) {
+    setRows((prev) => {
+      const list = prev || [];
+      const id =
+        Math.max(0, ...list.map((r) => r.id), ...cancelQuestions.map((q) => q.id)) + 1;
+      const local = lo.amountCurrency && lo.amountCurrency !== "KRW" ? lo.amountCurrency : "";
+      const row: Row = {
+        id,
+        date: lo.date || "",
+        time: lo.time || "",
+        merchant: lo.merchant || "",
+        amount: lo.amount,
+        currency: local || "KRW",
+        approval: lo.approval || "",
+        merchantCategory: "",
+        isForeign: !!lo.currency || !!local,
+        group: "unclassified",
+        category: UNCLASSIFIED,
+        source: "manual",
+        confidence: null,
+        cancelAmount: null,
+        needsReview: true,
+        needsManual: !(lo.amount > 0) || !lo.merchant,
+        noLearn: false,
+        suspectGateway: false,
+        ...(lo.summary ? { summary: lo.summary } : {}),
+      };
+      return [...list, row];
+    });
   }
 
   function setRowCategory(id: number, category: string) {
@@ -932,8 +977,14 @@ export default function Home() {
     return defaultDescription(p);
   }
 
+  // AI 가 영수증에서 '무엇을 샀는지' 읽었으면 그 문장을 첫 후보로 (캘린더 일정을 고르면 일정이 우선)
   function variantsFor(p: Payload): string[] {
-    return descriptionVariants(p, calById.get(pickedKey(p)), calNames);
+    const ev = calById.get(pickedKey(p));
+    const list = descriptionVariants(p, ev, calNames);
+    const summary = p.id !== undefined ? rowById.get(p.id)?.summary?.trim() : "";
+    if (!summary || ev) return list;
+    const first = withRowDate(summary, p.date);
+    return [first, ...list.filter((t) => t !== first)];
   }
 
   // 한글·중국어 글을 영어로 (OpenAI). 실패하면 오류를 던진다.
@@ -1293,6 +1344,22 @@ export default function Home() {
           receiptParsed.receipts,
         )
       : null;
+  // 남은 영수증 나누기: 취소 영수증이거나 같은 가게·같은 금액의 취소 영수증과 짝인 결제
+  // → 전액 환불로 결제와 환불이 서로 없어진 것 (안내만). 나머지는 '사용하기'로 행에 넣을 수 있다.
+  const leftoverAll = receiptMatch?.leftover || [];
+  // 다른 쪽에만 있던 건 중 '사용하기'로 이미 행에 넣은 것은 안내에서 뺀다
+  const otherOnlyLeft = (sourceInfo?.otherOnly || []).filter(
+    (o) =>
+      !(rows || []).some(
+        (r) => r.date === o.date && Math.round(r.amount) === Math.abs(Math.round(o.amount)) && r.source === "manual",
+      ),
+  );
+  const refundKey = (x: { merchant: string; amount: number }) =>
+    `${normalizeMerchant(x.merchant || "")}|${Math.round(x.amount)}`;
+  const canceledKeys = new Set(leftoverAll.filter((x) => x.canceled).map(refundKey));
+  const leftoverRefund = leftoverAll.filter((x) => x.canceled || canceledKeys.has(refundKey(x)));
+  const leftoverOther = leftoverAll.filter((x) => !leftoverRefund.includes(x));
+
   const receiptMissing = receiptMatch
     ? receiptMatch.expense.missingRows + receiptMatch.travel.missingRows
     : 0;
@@ -2176,6 +2243,14 @@ export default function Home() {
                     이 {monthLabel(monthInfo.main, monthInfo.withYear)} 내역과 함께 들어 있어요. 아래 목록에
                     노란색으로 표시했어요.
                   </div>
+                  <details style={{ margin: "6px 0" }}>
+                    <summary style={{ cursor: "pointer", fontWeight: 600 }}>다른 달 항목 보기</summary>
+                    {otherMonthRows.map((r) => (
+                      <div key={r.id} style={{ padding: "3px 0", fontSize: 12.5 }}>
+                        {r.date || "날짜?"} · {r.merchant || "(가맹점명 없음)"} · {money(r.amount, r.currency)}
+                      </div>
+                    ))}
+                  </details>
                   <div style={monthBtns}>
                     <button style={monthBtnPrimary} onClick={() => setMonthOnly(monthInfo.main)}>
                       {monthLabel(monthInfo.main, monthInfo.withYear)}만 남기기
@@ -2223,11 +2298,11 @@ export default function Home() {
                     📋 엑셀 {fmt(sourceInfo.counts.excel)}건 · 영수증{" "}
                     {fmt(sourceInfo.counts.pdf)}장 → 더 많은{" "}
                     {sourceInfo.source === "pdf" ? "영수증" : "엑셀"} 기준으로 만들었어요
-                    {sourceInfo.otherOnly.length > 0
-                      ? ` · ${sourceInfo.source === "pdf" ? "엑셀" : "영수증"}에만 있는 ${fmt(sourceInfo.otherOnly.length)}건은 빠져요`
+                    {otherOnlyLeft.length > 0
+                      ? ` · ${sourceInfo.source === "pdf" ? "엑셀" : "영수증"}에만 있는 ${fmt(otherOnlyLeft.length)}건은 빠져요`
                       : " ✅"}
                   </summary>
-                  {sourceInfo.otherOnly.length > 0 && (
+                  {otherOnlyLeft.length > 0 && (
                     <div style={leftoverRow}>
                       아래 건이 필요하면{" "}
                       {sourceInfo.source === "pdf"
@@ -2235,7 +2310,7 @@ export default function Home() {
                         : "카드 내역 엑셀에 들어 있는지 확인해 주세요."}
                     </div>
                   )}
-                  {sourceInfo.otherOnly.map((o, i) => (
+                  {otherOnlyLeft.map((o, i) => (
                     <div key={i} style={leftoverRow}>
                       {o.date || "(날짜 없음)"} · {o.merchant || "(가맹점명 없음)"}
                       {o.amount ? ` · ${fmt(o.amount)}원` : ""}
@@ -2243,19 +2318,36 @@ export default function Home() {
                   ))}
                 </details>
               )}
-              {receiptMatch && receiptMatch.leftover.length > 0 && (
-                <details style={leftoverBox}>
-                  <summary style={leftoverSummary}>
-                    🧾 어느 항목에도 맞지 않은 영수증{" "}
-                    {fmt(receiptMatch.leftover.length)}장 (영수증 PDF에서
-                    빠져요)
+              {leftoverRefund.length > 0 && (
+                <details style={refundBox}>
+                  <summary style={refundSummary}>
+                    ↩️ 전액 환불이라 결제와 환불 영수증 {fmt(leftoverRefund.length)}장을 함께 뺐어요
                   </summary>
-                  {receiptMatch.leftover.map((lo, i) => (
-                    <div key={i} style={leftoverRow}>
+                  {leftoverRefund.map((lo, i) => (
+                    <div key={i} style={refundRow}>
                       {lo.page + 1}페이지 · {lo.merchant || "(가맹점명 없음)"}
-                      {lo.amount ? ` · ${fmt(lo.amount)}원` : ""}
+                      {lo.amount ? ` · ${money(lo.amount, lo.amountCurrency)}` : ""}
                       {lo.date ? ` · ${lo.date}` : ""}
-                      {lo.canceled ? " · 취소 영수증" : ""}
+                      {lo.canceled ? " · 환불" : " · 결제"}
+                    </div>
+                  ))}
+                </details>
+              )}
+              {leftoverOther.length > 0 && (
+                <details style={leftoverBox} open>
+                  <summary style={leftoverSummary}>
+                    🧾 어느 항목에도 맞지 않은 영수증 {fmt(leftoverOther.length)}장 (그대로 두면 빠져요)
+                  </summary>
+                  {leftoverOther.map((lo, i) => (
+                    <div key={i} style={{ ...leftoverRow, display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ flex: 1 }}>
+                        {lo.page + 1}페이지 · {lo.merchant || "(가맹점명 없음)"}
+                        {lo.amount ? ` · ${money(lo.amount, lo.amountCurrency)}` : ""}
+                        {lo.date ? ` · ${lo.date}` : ""}
+                      </span>
+                      <button type="button" style={monthBtn} onClick={() => addLeftoverReceipt(lo)}>
+                        이 영수증 사용하기
+                      </button>
                     </div>
                   ))}
                 </details>
@@ -3392,6 +3484,20 @@ const leftoverBox: CSSProperties = {
   border: `1px solid ${T.warningBorder}`,
   fontSize: 12.5,
   marginBottom: 8,
+};
+const refundBox: CSSProperties = {
+  padding: "8px 12px",
+  borderRadius: 8,
+  background: T.successBg,
+  border: `1px solid ${T.successBorder}`,
+  fontSize: 12.5,
+  marginBottom: 8,
+};
+const refundSummary: CSSProperties = { cursor: "pointer", fontWeight: 600, color: T.success };
+const refundRow: CSSProperties = {
+  padding: "4px 0",
+  borderTop: `1px solid ${T.successBorder}`,
+  color: T.success,
 };
 const leftoverSummary: CSSProperties = {
   cursor: "pointer",

@@ -10,6 +10,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.22.1",
+    date: "2026-12-14",
+    changes: [
+      "통신비 날짜를 발행일이 아니라 청구월(账期 등) 기준으로 넣어요 (예: 12월에 발행된 7월분 영수증 → 7월)",
+      "AI가 영수증에서 무엇을 샀는지 읽어 Description 첫 문장으로 제안해요 (예: Flight Doha-Shanghai (Qatar Airways QR870), 항공권은 출발일 기준)",
+      "하이패스 Description에 건수를 넣어요 (예: Hi-pass toll 18 times (2026.09))",
+      "전액 환불로 결제·환불 영수증이 서로 없어지면 '전액 환불이라 함께 뺐어요'로 따로 알려 줘요",
+      "어느 항목에도 맞지 않은 영수증은 '이 영수증 사용하기'를 누르면 바로 행으로 넣을 수 있어요",
+      "다른 달 결제가 섞이면 안내 칸에서 '다른 달 항목 보기'로 어떤 건인지 바로 볼 수 있어요",
+    ],
+  },
+  {
     version: "2.22.0",
     date: "2026-12-14",
     changes: [

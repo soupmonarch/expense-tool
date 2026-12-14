@@ -44,6 +44,7 @@ export interface ReceiptInfo {
   // 카드 매출전표가 아닌 영수증(세금계산서·결제앱 캡처·항공권 등). 카드 내역 엑셀에는
   // 없으므로 엑셀+PDF 방식에서도 항상 행으로 넣는다.
   nonCard?: boolean;
+  summary?: string; // AI 가 읽은 '무엇을 샀는지' 짧은 영어 문장 (Description 기본값)
   hasContent: boolean;
   box?: ReceiptBox; // 그리드형: 이 영수증의 crop 영역(없으면 좌/우 반쪽 전체)
 }
@@ -62,6 +63,7 @@ export interface ExtraDoc {
   roaming?: number; // phone: 국제로밍 요금
   items?: { date: string; time: string; amount: number }[]; // toll: 건별 통행료
   statementTotal?: number; // toll: 페이지에 찍힌 전체 합계 ("총: 25건/87320원")
+  statementCount?: number; // toll: 그 합계의 건수 (25)
 }
 
 export interface ParsedReceipts {
@@ -571,6 +573,7 @@ export function receiptsToTransactions(receipts: ReceiptInfo[]): Transaction[] {
       isForeign: !!r.currency || !!local || alipayShop(r.merchant || "") !== null,
       canceled: r.canceled,
       approval: r.approval || undefined,
+      ...(r.summary ? { summary: r.summary } : {}),
     };
   });
 }

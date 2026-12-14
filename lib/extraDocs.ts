@@ -23,10 +23,19 @@ export interface ExtraRowDraft {
   amount: number;
   currency: string;
   category: string;
+  description: string; // 엑셀 Description (영어)
   note?: string; // 화면 안내 (예: "청구 129,310원 · 로밍 8,577원 → 8만원 한도")
 }
 
 const won = (n: number) => Math.round(n).toLocaleString("ko-KR");
+
+// "2026.07" → 그 달 마지막 날 "2026.07.31"
+function monthEnd(period: string): string {
+  const m = period.match(/^(20\d{2})\.(\d{2})$/);
+  if (!m) return "";
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  return `${m[1]}.${m[2]}.${String(last).padStart(2, "0")}`;
+}
 
 function fileOf(page: number, starts: number[]): number {
   let f = 0;
@@ -40,7 +49,10 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
 
   for (const d of list.filter((x) => x.kind === "phone")) {
     const label = [d.merchant || "Phone", d.period].filter(Boolean).join(" ");
-    const date = d.date || (d.period ? `${d.period}.01` : "");
+    // 날짜는 발행일이 아니라 청구월(账期 등)의 마지막 날. 청구월을 못 읽으면 발행일.
+    const date = (d.period && monthEnd(d.period)) || d.date || "";
+    const carrier = d.merchant || "Phone";
+    const month = d.period ? ` (${d.period})` : "";
     if (d.currency === "KRW") {
       const roaming = Math.max(0, Math.round(d.roaming || 0));
       const base = Math.max(0, Math.round(d.total) - roaming);
@@ -54,6 +66,7 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
           amount: capped,
           currency: "KRW",
           category: PHONE_CATEGORY,
+          description: `Telephone bill - ${carrier}${month}`,
           note:
             `청구 ${won(d.total)}원` +
             (roaming ? ` - 로밍 ${won(roaming)}원` : "") +
@@ -68,6 +81,7 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
           amount: roaming,
           currency: "KRW",
           category: PHONE_CATEGORY,
+          description: `International roaming - ${carrier}${month}`,
           note: "로밍 요금 (8만원 한도와 별도)",
         });
     } else if (d.total > 0) {
@@ -79,6 +93,7 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
         amount: Math.round(d.total * 100) / 100,
         currency: d.currency,
         category: PHONE_CATEGORY,
+        description: `Telephone bill - ${carrier}${month}`,
         note: "해외 통신비 (8만원 한도와 별도)",
       });
     }
@@ -94,6 +109,7 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
     const key = (x: { date: string; time: string; amount: number }) =>
       `${x.date.replace(/\D/g, "")}|${x.time.replace(/\D/g, "")}|${x.amount}`;
     let total = 0;
+    let count = 0;
     const covered = new Set<string>();
     const loose: { date: string; time: string; amount: number }[] = [];
     for (const docs of byFile.values()) {
@@ -101,6 +117,8 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
       const items = docs.flatMap((d) => d.items || []);
       if (stmt > 0) {
         total += stmt;
+        const n = Math.max(0, ...docs.map((d) => d.statementCount || 0));
+        count += n || items.length;
         for (const it of items) covered.add(key(it));
       } else loose.push(...items);
     }
@@ -110,6 +128,7 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
       if (covered.has(k) || seen.has(k)) continue;
       seen.add(k);
       total += it.amount;
+      count++;
     }
     const dates = tolls.map((t) => t.date || "").filter(Boolean).sort();
     const last = dates[dates.length - 1] || "";
@@ -122,7 +141,8 @@ export function extraRows(extras: ExtraDoc[] | undefined, starts: number[] = [0]
         amount: total,
         currency: "KRW",
         category: TOLL_CATEGORY,
-        note: `하이패스 영수증 ${tolls.length}페이지 합계`,
+        description: `Hi-pass toll ${count} ${count === 1 ? "time" : "times"}${last ? ` (${last.slice(0, 7)})` : ""}`,
+        note: `하이패스 ${count}건 합계 (영수증 ${tolls.length}페이지)`,
       });
   }
   return out;
