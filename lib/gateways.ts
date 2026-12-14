@@ -5,6 +5,10 @@ export const PAYMENT_GATEWAY_KEYWORDS: string[] = [
   "alipay",
   "알리페이",
   "wechat",
+  "weixin",
+  "微信",
+  "财付通",
+  "tenpay",
   "위챗페이",
   "위챗",
   "paypal",
@@ -55,9 +59,9 @@ export const PAYMENT_GATEWAY_KEYWORDS: string[] = [
   "전자지급결제",
 ];
 
-// 중국 출장 결제는 "ALIPAY*DIDI TAXI", "ALP*Railways" 처럼 알리페이 뒤에 실제 가게 이름이 붙는다.
-// 뒤에 뜻 있는 이름이 있으면 결제대행사로 보지 않고 그 가게로 분류·학습한다.
-const ALIPAY_PREFIX = /^\s*(alipay|alp|알리페이)\s*[*＊]\s*/i;
+// 중국 출장 결제는 "ALIPAY*DIDI TAXI", "ALP*Railways", "WEIXIN*STARBUCKS" 처럼 알리페이·위챗페이
+// 뒤에 실제 가게 이름이 붙는다. 뒤에 뜻 있는 이름이 있으면 결제대행사로 보지 않고 그 가게로 분류·학습한다.
+const ALIPAY_PREFIX = /^\s*(alipay|alp|알리페이|weixin|wechat|wxp|微信|위챗)\s*[*＊]\s*/i;
 // 뒤에 붙어도 무엇을 샀는지 알 수 없는 이름 (QRCode7032, OTHERRETAIL657, 숫자만)
 const NO_MEANING = /^(qr\s*code|other\s*retail)?[\d\s*＊#._-]*$/i;
 // 한 이름으로 음식·호텔 등 여러 가지를 결제하는 곳: 매번 확인한다.
@@ -70,6 +74,32 @@ export function alipayShop(merchant: string): string | null {
 
 export const hasNoMeaning = (shop: string): boolean => NO_MEANING.test(shop);
 
+// 결제대행사 이름 앞뒤에 구분자(_ - * 공백 등)로 실제 가게 이름이 붙은 경우 그 가게 이름.
+// 예) "카카오T대리_카카오페이" → "카카오T대리", "네이버페이 - 무신사" → "무신사".
+// "카카오페이_0"(숫자뿐), "구글페이먼트"(붙어 있는 한 단어)처럼 가게를 알 수 없으면 null.
+const SEP = "[\\s_\\-*＊·/()（）\\[\\]]";
+const SEP_END = new RegExp(`${SEP}$`);
+const SEP_START = new RegExp(`^${SEP}`);
+const SEP_RUN = new RegExp(`${SEP}+`, "g");
+const NOT_A_SHOP = /^(pay|payment|payments|페이|결제|\(?주\)?|주식회사|inc|ltd|co)$/i;
+export function embeddedShop(merchant: string): string | null {
+  const h = String(merchant || "").toLowerCase();
+  const keys = [...PAYMENT_GATEWAY_KEYWORDS].sort((a, b) => b.length - a.length);
+  for (const key of keys) {
+    const k = key.toLowerCase();
+    const at = h.indexOf(k);
+    if (at < 0) continue;
+    const before = h.slice(0, at);
+    const after = h.slice(at + k.length);
+    if ((before && !SEP_END.test(before)) || (after && !SEP_START.test(after))) continue;
+    const rest = `${merchant.slice(0, at)} ${merchant.slice(at + k.length)}`.replace(SEP_RUN, " ").trim();
+    const letters = (rest.match(/[a-z가-힣\u4e00-\u9fff]/gi) || []).length;
+    if (!rest || letters < 2 || hasNoMeaning(rest) || NOT_A_SHOP.test(rest)) return null;
+    return rest;
+  }
+  return null;
+}
+
 // 가맹점명(merchant name)만 검사한다. 업종명(MCC)까지 검사하면 일반 가맹점이
 // 과도하게 게이트웨이로 분류될 수 있으므로 검사 대상에서 제외한다.
 export function isPaymentGateway(merchant: string | undefined | null): boolean {
@@ -79,6 +109,8 @@ export function isPaymentGateway(merchant: string | undefined | null): boolean {
   if (ALWAYS_ASK.test(h)) return true;
   const shop = alipayShop(h);
   if (shop !== null) return hasNoMeaning(shop) || isPaymentGateway(shop);
+  const inner = embeddedShop(h);
+  if (inner !== null) return isPaymentGateway(inner);
   return PAYMENT_GATEWAY_KEYWORDS.some((k) => h.includes(k.toLowerCase()));
 }
 
@@ -104,6 +136,8 @@ export function looksLikeGateway(merchant: string | undefined | null): boolean {
   if (isPaymentGateway(h)) return true;
   const shop = alipayShop(h);
   if (shop !== null) return looksLikeGateway(shop);
+  const inner = embeddedShop(h);
+  if (inner !== null) return looksLikeGateway(inner);
   return SUSPECT_TOKENS.some((k) => h.includes(k));
 }
 

@@ -14,6 +14,7 @@ import {
   type ReceiptBox,
   type ReceiptInfo,
 } from "./parseReceipts";
+import { docIdOf } from "./groupDocs";
 
 export interface RowMeta {
   approval?: string; // 결제 승인번호
@@ -54,8 +55,13 @@ export function matchReceipts(
 ): MatchSummary {
   const used = new Set<number>(); // receipts 배열 인덱스
 
+  // 같은 결제의 다른 서류에 함께 붙는 서류(partOf)는 행과 직접 짝짓지 않는다
+  receipts.forEach((r, i) => {
+    if (r.partOf) used.add(i);
+  });
   const byApproval = new Map<string, number>();
   receipts.forEach((r, i) => {
+    if (r.partOf) return;
     const k = approvalKey(r.approval);
     if (k && !byApproval.has(k)) byApproval.set(k, i);
   });
@@ -151,14 +157,31 @@ export function matchReceipts(
         });
       }
       if (halves.length > 0) pages.push(halves);
-      rowHalves.push(halves.length > 0 ? halves : null);
+      // 같은 결제의 다른 서류(세금계산서 등)는 대표 영수증 뒤에 한 장씩 붙인다
+      const extra: Half[] = [];
+      if (pIdx >= 0) {
+        const id = docIdOf(receipts[pIdx]);
+        receipts.forEach((r) => {
+          if (r.partOf === id) extra.push({ page: r.page, side: r.side, box: r.box });
+        });
+      }
+      for (const h of extra) pages.push([h]);
+      const all = [...halves, ...extra];
+      rowHalves.push(all.length > 0 ? all : null);
     });
     return { pages, matchedRows: matched, missingRows: missing, rowMatched, rowByName, rowHalves };
   }
 
   const expense = planFor(expenseRows, 0);
   const travel = planFor(travelRows, expenseRows.length);
-  const leftover = receipts.filter((_, i) => !used.has(i));
+  // 묶인 서류는 대표 서류가 행과 짝지어졌으면 붙었고, 아니면 대표와 함께 남는다
+  const placed = new Set<string>();
+  all.forEach((_, row) => {
+    if (purchase[row] >= 0) placed.add(docIdOf(receipts[purchase[row]]));
+  });
+  const leftover = receipts.filter(
+    (r, i) => (r.partOf ? !placed.has(r.partOf) : !used.has(i)),
+  );
   return { expense, travel, leftover };
 }
 

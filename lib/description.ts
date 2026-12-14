@@ -3,7 +3,7 @@
 //   캘린더:    "Meeting with A (2026.12.01)", "Transportation to Gangnam Station - A (2026.12.01)"
 // 브라우저(검토 화면)와 서버(엑셀 생성)가 같이 쓰므로 Node 전용 기능을 쓰지 않는다.
 
-import { alipayShop, hasNoMeaning } from "./gateways";
+import { alipayShop, embeddedShop, hasNoMeaning } from "./gateways";
 
 const PURPOSE: Record<string, string> = {
   "KR-Tax and Surcharge - Other": "Tax and surcharge",
@@ -80,7 +80,7 @@ export function isEnglish(s: string): boolean {
 export function shopName(merchant?: string): string {
   const full = String(merchant || "").replace(/\s+/g, " ").trim();
   const shop = alipayShop(full);
-  if (shop === null) return full;
+  if (shop === null) return embeddedShop(full) ?? full;
   return hasNoMeaning(shop) ? "" : shop;
 }
 

@@ -10,6 +10,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.23.0",
+    date: "2026-12-14",
+    changes: [
+      "한 결제에 서류가 여러 장이면(결제 화면 + 세금계산서 여러 장 등) 한 줄로 묶고 서류는 모두 그 줄에 붙여요 ('따로 넣기'로 풀 수 있어요)",
+      "사번은 이제 필수가 아니에요 (적으면 Service Objective 칸에 들어가요)",
+      "WEIXIN*(위챗페이) 결제도 알리페이처럼 뒤의 가게 이름으로 분류해요",
+      "결제대행사 이름에 실제 가게 이름이 붙어 있으면 그 가게로 분류해요 (예: 카카오T대리_카카오페이 → 교통)",
+      "합계에 외화(CNY 등) 금액도 따로 보여 줘요",
+    ],
+  },
+  {
     version: "2.22.1",
     date: "2026-12-14",
     changes: [

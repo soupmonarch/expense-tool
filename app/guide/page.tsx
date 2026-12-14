@@ -319,7 +319,7 @@ export default function GuidePage() {
         <Section id="download" n={5} title="다운로드">
           <p style={p}>
             빨간 항목이 모두 없어지면 검토 창 아래에 <b>이름</b>과 <b>사번</b>을 적고 <b>확인 완료 · 다운로드</b>를
-            누르세요. 이름은 이용 기록에 남고, 사번은 엑셀의 Service Objective 칸에 모든 줄에 들어가요. 한 번 적으면 이
+            누르세요. 이름은 이용 기록에 남고, 사번(선택)을 적으면 엑셀의 Service Objective 칸에 모든 줄에 들어가요. 한 번 적으면 이
             브라우저가 기억해요.
           </p>
           <Shot src="/guide/06-review-done.webp" w={2256} h={1626}>

@@ -31,6 +31,7 @@ import {
 } from "@/lib/receiptsClient";
 import type { ParsedReceipts } from "@/lib/parseReceipts";
 import { extraRows, PHONE_CATEGORY } from "@/lib/extraDocs";
+import { docIdOf } from "@/lib/groupDocs";
 import { matchReceipts, receiptAmount, type Half, type RowMeta } from "@/lib/buildReceiptPdf";
 import { normalizeMerchant } from "@/lib/normalize";
 import {
@@ -177,6 +178,16 @@ function fmt(n: number): string {
   return (n || 0).toLocaleString("ko-KR");
 }
 
+// '따로 넣기'를 누른 묶음은 풀어서(각 서류가 따로) 짝짓는다
+function applySplit(parsed: ParsedReceipts, split: string[]): ParsedReceipts {
+  if (split.length === 0) return parsed;
+  const set = new Set(split);
+  return {
+    ...parsed,
+    receipts: parsed.receipts.map((r) => (r.partOf && set.has(r.partOf) ? { ...r, partOf: undefined } : r)),
+  };
+}
+
 // 금액 + 단위: 원화는 "9,300원", 현지 통화로 넣은 영수증은 "9,300 CNY"
 function money(n: number, currency?: string): string {
   return !currency || currency === "KRW" ? `${fmt(n)}원` : `${fmt(n)} ${currency}`;
@@ -224,6 +235,8 @@ export default function Home() {
   const [aiReceipt, setAiReceipt] = useState(true);
   // 서버의 AI 모델 이름·사용 가능 여부 (키가 없으면 자동으로 OCR)
   const [aiInfo, setAiInfo] = useState<{ model: string; available: boolean } | null>(null);
+  // 같은 결제로 묶인 서류 중 사용자가 '따로 넣기'를 누른 대표 서류 id
+  const [splitDocs, setSplitDocs] = useState<string[]>([]);
   // 실험실: 통신비 추가 (검토 화면 맨 아래 '통신비 추가' 칸)
   const [phoneItems, setPhoneItems] = useState<PhoneItem[]>([]);
   const phoneInputRef = useRef<HTMLInputElement | null>(null);
@@ -456,6 +469,7 @@ export default function Home() {
 
   function resetResults() {
     setRestoredMode(null);
+    setSplitDocs([]);
     setSourceInfo(null);
     setPhoneItems((prev) => prev.filter((p) => !p.auto));
     setRows(null);
@@ -911,7 +925,8 @@ export default function Home() {
     download(by, emp.replace(/[^0-9A-Za-z-]/g, "").slice(0, 20));
   }
   function onDownloadClick() {
-    if (userName.trim() && empNo) return confirmDownload(userName);
+    // 사번은 필수가 아니다 (검토 화면 아래 칸에서 언제든 적을 수 있음). 이름이 없을 때만 묻는다.
+    if (userName.trim()) return confirmDownload(userName);
     setNameDraft(userName);
     setEmpDraft(empNo);
     setNameAsk(true);
@@ -1215,7 +1230,7 @@ export default function Home() {
       // 사용 통계에 함께 남긴다. 숫자만 보내고 영수증 내용은 보내지 않는다.
       const hasReceiptFiles = mode !== "excel" && receiptFiles.length > 0;
       const rc = hasReceiptFiles ? await ensureReceiptsParsed() : null;
-      const receipt = rc ? receiptStats(payload, rc.parsed) : undefined;
+      const receipt = rc ? receiptStats(payload, applySplit(rc.parsed, splitDocs)) : undefined;
       setProgress("엑셀 양식 생성 중…");
       // 영수증 PDF는 서버로 올리지 않고(4.5MB 한도) 브라우저에서 직접
       // 잘라 정렬한 뒤, 서버가 만든 엑셀 ZIP 에 합친다.
@@ -1247,7 +1262,7 @@ export default function Home() {
       let blob = await res.blob();
       if (rc) {
         setProgress("영수증 PDF 자르기·정렬 중…");
-        blob = await attachReceiptsToZip(blob, payload, rc.bytes, rc.parsed);
+        blob = await attachReceiptsToZip(blob, payload, rc.bytes, applySplit(rc.parsed, splitDocs));
       }
       if (phoneReady.length > 0) {
         setProgress("통신비·하이패스 영수증 붙이는 중…");
@@ -1310,6 +1325,15 @@ export default function Home() {
   // 합계는 원화 행만 더한다 (현지 통화로 넣은 영수증은 따로 표시)
   const sumAmount = (list: Payload[]) =>
     list.reduce((s, p) => s + ((p.currency || "KRW") === "KRW" ? p.amount || 0 : 0), 0);
+  // 원화 합계 + 외화 합계 (예: "120,000원 + 18,600 CNY")
+  const sumLabel = (list: Payload[]) => {
+    const fx = new Map<string, number>();
+    for (const p of list) {
+      const c = p.currency || "KRW";
+      if (c !== "KRW") fx.set(c, Math.round(((fx.get(c) || 0) + (p.amount || 0)) * 100) / 100);
+    }
+    return [`${fmt(sumAmount(list))}원`, ...[...fx].map(([c, n]) => `${fmt(n)} ${c}`)].join(" + ");
+  };
 
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
   const cannotDownload =
@@ -1341,12 +1365,34 @@ export default function Home() {
       ? matchReceipts(
           toMeta(finalExpense),
           toMeta(finalTravel),
-          receiptParsed.receipts,
+          applySplit(receiptParsed, splitDocs).receipts,
         )
       : null;
   // 남은 영수증 나누기: 취소 영수증이거나 같은 가게·같은 금액의 취소 영수증과 짝인 결제
   // → 전액 환불로 결제와 환불이 서로 없어진 것 (안내만). 나머지는 '사용하기'로 행에 넣을 수 있다.
   const leftoverAll = receiptMatch?.leftover || [];
+  // 같은 결제로 묶인 서류: 대표 서류 + 함께 붙는 서류들
+  const docGroups = (() => {
+    if (!receiptParsed) return [];
+    const list = applySplit(receiptParsed, splitDocs).receipts;
+    const byId = new Map(list.map((r) => [docIdOf(r), r]));
+    const m = new Map<string, typeof list>();
+    for (const r of list) if (r.partOf) m.set(r.partOf, [...(m.get(r.partOf) || []), r]);
+    return [...m.entries()]
+      .filter(([id]) => byId.has(id))
+      .map(([id, members]) => ({ id, main: byId.get(id)!, members }));
+  })();
+  function splitGroup(g: (typeof docGroups)[number]) {
+    setSplitDocs((prev) => [...prev, g.id]);
+    // 같은 세금계산서 사본(서류 번호·금액이 같은 것)은 한 번만 넣는다
+    const seen = new Set<string>();
+    for (const r of g.members) {
+      const k = `${r.approval}|${r.amount}|${r.amountCurrency || ""}`;
+      if (r.approval && seen.has(k)) continue;
+      seen.add(k);
+      addLeftoverReceipt(r);
+    }
+  }
   // 다른 쪽에만 있던 건 중 '사용하기'로 이미 행에 넣은 것은 안내에서 뺀다
   const otherOnlyLeft = (sourceInfo?.otherOnly || []).filter(
     (o) =>
@@ -1614,7 +1660,7 @@ export default function Home() {
         <div style={finalHeader}>
           <span style={{ color: group === "travel" ? T.travel : T.expense }}>{label}</span>
           <span>
-            {fmt(list.length)}건 · <b>{fmt(sumAmount(list))}원</b>
+            {fmt(list.length)}건 · <b>{sumLabel(list)}</b>
           </span>
         </div>
         {list.length === 0 && <div style={mutedText}>해당 항목 없음</div>}
@@ -2164,15 +2210,15 @@ export default function Home() {
               <div style={finalSummary}>
                 <div>
                   🧾 Expense {fmt(finalExpense.length)}건 ·{" "}
-                  {fmt(sumAmount(finalExpense))}원
+                  {sumLabel(finalExpense)}
                 </div>
                 <div>
                   ✈️ Travel {fmt(finalTravel.length)}건 ·{" "}
-                  {fmt(sumAmount(finalTravel))}원
+                  {sumLabel(finalTravel)}
                 </div>
                 {phoneRows.length > 0 && (
                   <div>
-                    📱 통신비·하이패스 {fmt(phoneRows.length)}건 · {fmt(sumAmount(phoneRows))}원
+                    📱 통신비·하이패스 {fmt(phoneRows.length)}건 · {sumLabel(phoneRows)}
                     <span style={{ color: T.textMuted }}> (각 엑셀 맨 아래)</span>
                   </div>
                 )}
@@ -2183,7 +2229,7 @@ export default function Home() {
                   </div>
                 )}
                 <div>
-                  💳 합계 <b>{fmt(sumAmount(finalPayload) + sumAmount(phoneRows) + sumAmount(allowanceRows))}원</b>
+                  💳 합계 <b>{sumLabel([...finalPayload, ...phoneRows, ...allowanceRows])}</b>
                   {finalExcluded > 0
                     ? ` · 취소·환불로 제외 ${fmt(finalExcluded)}건`
                     : ""}
@@ -2314,6 +2360,25 @@ export default function Home() {
                     <div key={i} style={leftoverRow}>
                       {o.date || "(날짜 없음)"} · {o.merchant || "(가맹점명 없음)"}
                       {o.amount ? ` · ${fmt(o.amount)}원` : ""}
+                    </div>
+                  ))}
+                </details>
+              )}
+              {docGroups.length > 0 && (
+                <details style={refundBox}>
+                  <summary style={refundSummary}>
+                    📎 같은 결제의 서류 {fmt(docGroups.reduce((n, g) => n + g.members.length, 0))}장을 결제 {fmt(docGroups.length)}건에 함께 붙였어요
+                  </summary>
+                  {docGroups.map((g) => (
+                    <div key={g.id} style={{ ...refundRow, display: "flex", alignItems: "center", gap: 8 }}>
+                      <span style={{ flex: 1 }}>
+                        {g.main.merchant || "(가맹점명 없음)"} · {money(g.main.amount, g.main.amountCurrency)}
+                        {g.main.date ? ` · ${g.main.date}` : ""} ← 서류 {g.members.length}장 (
+                        {g.members.map((r) => money(r.amount, r.amountCurrency)).join(" + ")})
+                      </span>
+                      <button type="button" style={monthBtn} onClick={() => splitGroup(g)}>
+                        따로 넣기
+                      </button>
                     </div>
                   ))}
                 </details>
@@ -2816,7 +2881,7 @@ export default function Home() {
               confirmDownload(nameDraft, empDraft);
             }}
           >
-            <h2 style={modalTitle}>이름과 사번을 적어 주세요</h2>
+            <h2 style={modalTitle}>이름을 적어 주세요</h2>
             <p style={modalSub}>
               한 번 적으면 이 브라우저가 기억해서 다음부터는 묻지 않아요.
             </p>
@@ -2830,7 +2895,7 @@ export default function Home() {
               onChange={(e) => setNameDraft(e.target.value)}
             />
             <div style={nameDialogNote}>비워 두면 이름 없이 <b>익명</b>으로 기록돼요.</div>
-            <div style={nameDialogLabel}>사번 <span style={{ fontWeight: 400 }}>(엑셀 Service Objective 칸에 모두 들어가요)</span></div>
+            <div style={nameDialogLabel}>사번 <span style={{ fontWeight: 400 }}>(선택 · 적으면 엑셀 Service Objective 칸에 모두 들어가요)</span></div>
             <input
               autoFocus={!!nameDraft}
               style={nameDialogInput}
@@ -2843,11 +2908,7 @@ export default function Home() {
               <button type="button" style={ghostBtn} onClick={() => setNameAsk(false)}>
                 취소
               </button>
-              <button
-                type="submit"
-                style={empDraft ? primaryBtn : primaryBtnDisabled}
-                disabled={!empDraft}
-              >
+              <button type="submit" style={primaryBtn}>
                 확인 · 다운로드
               </button>
             </div>

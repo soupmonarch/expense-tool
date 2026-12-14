@@ -17,6 +17,7 @@ import {
   type RowMeta,
 } from "./buildReceiptPdf";
 import { ALL_CATEGORIES, groupOf, type Category } from "./categories";
+import { groupSupportingDocs } from "./groupDocs";
 
 // 조각당 목표 크기. Vercel 한도(4.5MB) 대비 크게 여유를 둔다.
 const CHUNK_TARGET = 2.5 * 1024 * 1024;
@@ -252,7 +253,8 @@ export async function parseReceiptsRemote(
   receipts.sort((a, b) => a.page - b.page || (a.side === b.side ? 0 : a.side === "L" ? -1 : 1));
 
   return {
-    receipts,
+    // 한 결제의 서류 여러 장(결제 화면 + 세금계산서 등)은 대표 서류 하나로 묶는다
+    receipts: groupSupportingDocs(receipts),
     ...(extras.length ? { extras } : {}),
     pageCount,
     error: errors.length ? errors.join(" / ") : undefined,

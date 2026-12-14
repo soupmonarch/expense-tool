@@ -87,7 +87,8 @@ export async function POST(req: NextRequest) {
       // 카드 매출전표가 아닌 영수증(세금계산서·결제앱 캡처 등)은 카드 내역 엑셀에 없으므로
       // 건수 비교에서 빼고, 어느 쪽을 쓰든 항상 행으로 넣는다.
       const pdfTx = receiptsToTransactions(list.filter((r) => !r.nonCard));
-      const nonCardTx = receiptsToTransactions(list.filter((r) => r.nonCard));
+      // 같은 결제의 다른 서류에 붙는 서류(partOf)는 행으로 만들지 않는다
+      const nonCardTx = receiptsToTransactions(list.filter((r) => r.nonCard && !r.partOf));
 
       const uniq = (arr: Transaction[]) =>
         dedupeTransactions(arr.map((t, i) => ({ ...t, rowIndex: i }))).unique;
@@ -117,7 +118,8 @@ export async function POST(req: NextRequest) {
         receiptInfo.pageCount += pre.pageCount || 0;
         receiptInfo.receipts += list.length;
         if (Array.isArray(pre.errors)) receiptInfo.errors.push(...pre.errors);
-        transactions.push(...receiptsToTransactions(list));
+        // 같은 결제의 다른 서류에 붙는 서류(partOf)는 행으로 만들지 않는다
+        transactions.push(...receiptsToTransactions(list.filter((r) => !r.partOf)));
       } else if (pdfFiles.length === 0) {
         return NextResponse.json(
           { error: "영수증 PDF 파일을 첨부해 주세요." },

@@ -44,6 +44,7 @@ export interface ReceiptInfo {
   // 카드 매출전표가 아닌 영수증(세금계산서·결제앱 캡처·항공권 등). 카드 내역 엑셀에는
   // 없으므로 엑셀+PDF 방식에서도 항상 행으로 넣는다.
   nonCard?: boolean;
+  partOf?: string; // 같은 결제의 다른 서류에 함께 붙는 서류 (그 대표 서류의 docIdOf). 행이 되지 않는다
   summary?: string; // AI 가 읽은 '무엇을 샀는지' 짧은 영어 문장 (Description 기본값)
   hasContent: boolean;
   box?: ReceiptBox; // 그리드형: 이 영수증의 crop 영역(없으면 좌/우 반쪽 전체)
