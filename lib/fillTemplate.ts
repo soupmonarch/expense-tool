@@ -5,11 +5,12 @@ import { defaultDescription } from "./description";
 
 // The official form: sheet "Expense Reimbursement Type", header on row 4,
 // data starts on row 5. We write the yellow columns plus Description (O):
-//   C = Expense category, H = Total amount, I = Currency, O = Description.
+//   C = Expense category, D = Service Objective(사번), H = Total amount, I = Currency, O = Description.
 const SHEET_NAME = "Expense Reimbursement Type";
 const HEADER_ROW = 4;
 const FIRST_DATA_ROW = 5;
 const COL_CATEGORY = 3; // C
+const COL_SERVICE_OBJECTIVE = 4; // D (사번)
 const COL_AMOUNT = 8; // H
 const COL_CURRENCY = 9; // I
 const COL_DESCRIPTION = 15; // O
@@ -53,7 +54,7 @@ function styleCell(cell: ExcelJS.Cell) {
   };
 }
 
-export async function fillForm(rows: FormRow[]): Promise<Buffer> {
+export async function fillForm(rows: FormRow[], serviceObjective = ""): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   const buf = fs.readFileSync(templatePath());
   await wb.xlsx.load(buf);
@@ -65,6 +66,7 @@ export async function fillForm(rows: FormRow[]): Promise<Buffer> {
   const lastExisting = Math.max(ws.rowCount, FIRST_DATA_ROW + rows.length + 5);
   for (let r = FIRST_DATA_ROW; r <= lastExisting; r++) {
     ws.getCell(r, COL_CATEGORY).value = null;
+    ws.getCell(r, COL_SERVICE_OBJECTIVE).value = null;
     ws.getCell(r, COL_AMOUNT).value = null;
     ws.getCell(r, COL_CURRENCY).value = null;
     ws.getCell(r, COL_DESCRIPTION).value = null;
@@ -73,6 +75,8 @@ export async function fillForm(rows: FormRow[]): Promise<Buffer> {
   rows.forEach((row, i) => {
     const r = FIRST_DATA_ROW + i;
     ws.getCell(r, COL_CATEGORY).value = row.category;
+    // 사번은 숫자처럼 보여도 앞의 0이 사라지지 않게 글자로 넣는다.
+    if (serviceObjective) ws.getCell(r, COL_SERVICE_OBJECTIVE).value = serviceObjective;
     ws.getCell(r, COL_AMOUNT).value = row.amount;
     ws.getCell(r, COL_CURRENCY).value = row.currency || "KRW";
     ws.getCell(r, COL_DESCRIPTION).value = descriptionOf(row);

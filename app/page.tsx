@@ -41,6 +41,8 @@ import {
 } from "@/lib/descMemory";
 import CategoryPicker from "@/components/CategoryPicker";
 import InfoTip from "@/components/InfoTip";
+import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
+import { allowanceRow, daysLabel, tripDays, type Trip } from "@/lib/travelAllowance";
 import Logo from "@/components/Logo";
 import { getDeviceId } from "@/lib/clientId";
 import {
@@ -261,6 +263,22 @@ export default function Home() {
   function setPhoneField(key: string, field: "date" | "merchant" | "amount", value: string) {
     setPhoneItems((prev) => prev.map((p) => (p.key === key ? { ...p, [field]: value } : p)));
   }
+  // 출장 일비: 등록한 출장 날짜 → Travel 엑셀 맨 아래 한 행 (영수증 없음)
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [tripOpen, setTripOpen] = useState(false);
+  const allowance = allowanceRow(trips);
+  const allowanceRows: Payload[] = allowance
+    ? [{
+        date: allowance.date,
+        merchant: allowance.merchant,
+        amount: allowance.amount,
+        currency: allowance.currency,
+        category: allowance.category,
+        approval: "",
+        source: allowance.source,
+        description: allowance.description,
+      }]
+    : [];
   // 엑셀에 넣을 통신비 행: 금액을 적은 것만. Expense 맨 아래에 붙는다.
   const phoneReady = phoneItems.filter((p) => Number(p.amount.replace(/[^0-9]/g, "")) > 0);
   const phoneRows: Payload[] = phoneReady.map((p) => ({
@@ -307,9 +325,21 @@ export default function Home() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [persistent, setPersistent] = useState(false);
   const [userName, setUserName] = useState("");
+  // 사번 (엑셀 Service Objective 칸). 이 브라우저에 기억한다.
+  const [empNo, setEmpNo] = useState("");
+  function saveEmpNo(v: string) {
+    const clean = v.replace(/[^0-9A-Za-z-]/g, "").slice(0, 20);
+    setEmpNo(clean);
+    try {
+      localStorage.setItem("expense_tool_emp_no", clean);
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     try {
+      setEmpNo(localStorage.getItem("expense_tool_emp_no") || "");
       const saved = localStorage.getItem("expense_tool_user_name");
       if (saved) setUserName(saved);
     } catch {
@@ -751,7 +781,9 @@ export default function Home() {
   // 건너뛰면 이름 없이(익명) 기록된다. 적은 이름은 브라우저에 기억한다.
   const [nameAsk, setNameAsk] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
-  async function confirmDownload(name: string) {
+  const [empDraft, setEmpDraft] = useState("");
+  async function confirmDownload(name: string, emp: string = empNo) {
+    if (emp !== empNo) saveEmpNo(emp);
     const by = name.trim().slice(0, 40);
     if (by) {
       setUserName(by);
@@ -764,11 +796,12 @@ export default function Home() {
     setNameAsk(false);
     await saveLearning(by); // 체크된 분류를 모두에게 저장
     setFinalOpen(false);
-    download(by);
+    download(by, emp.replace(/[^0-9A-Za-z-]/g, "").slice(0, 20));
   }
   function onDownloadClick() {
-    if (userName.trim()) return confirmDownload(userName);
-    setNameDraft("");
+    if (userName.trim() && empNo) return confirmDownload(userName);
+    setNameDraft(userName);
+    setEmpDraft(empNo);
     setNameAsk(true);
   }
 
@@ -1053,7 +1086,7 @@ export default function Home() {
     return out;
   }
 
-  async function download(by: string = userName.trim()) {
+  async function download(by: string = userName.trim(), emp: string = empNo) {
     if (!rows) return;
     setDownloading(true);
     setError(null);
@@ -1071,9 +1104,10 @@ export default function Home() {
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // 실험실 통신비 행은 맨 뒤에 붙여 Expense 엑셀 맨 아래로 간다(영수증 매칭에는 넣지 않음).
+        // 실험실 통신비 행과 출장 일비 행은 맨 뒤에 붙여 각 엑셀 맨 아래로 간다(영수증 매칭에는 넣지 않음).
         body: JSON.stringify({
-          rows: [...payload, ...phoneRows],
+          rows: [...payload, ...phoneRows, ...allowanceRows],
+          empNo: emp,
           batchId,
           receipt,
           by,
@@ -1153,7 +1187,7 @@ export default function Home() {
 
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
   const cannotDownload =
-    downloading || receiptLoading || calTranslating || descBusy !== null || finalPayload.length + phoneRows.length === 0;
+    downloading || receiptLoading || calTranslating || descBusy !== null || finalPayload.length + phoneRows.length + allowanceRows.length === 0;
 
   // 일정을 불러오면 한글·중국어 제목·장소는 자동으로 영어로 바꾼다 (같은 글은 한 번만 요청).
   const calNeed = calEvents && finalOpen ? calForeignTexts(finalPayload) : [];
@@ -2000,8 +2034,14 @@ export default function Home() {
                     <span style={{ color: T.textMuted }}> (Expense 맨 아래)</span>
                   </div>
                 )}
+                {allowance && (
+                  <div>
+                    🗓️ 출장 일비 {fmt(allowance.days)}일 · {fmt(allowance.amount)}원
+                    <span style={{ color: T.textMuted }}> (Travel 맨 아래)</span>
+                  </div>
+                )}
                 <div>
-                  💳 합계 <b>{fmt(sumAmount(finalPayload) + sumAmount(phoneRows))}원</b>
+                  💳 합계 <b>{fmt(sumAmount(finalPayload) + sumAmount(phoneRows) + sumAmount(allowanceRows))}원</b>
                   {finalExcluded > 0
                     ? ` · 취소·환불로 제외 ${fmt(finalExcluded)}건`
                     : ""}
@@ -2399,6 +2439,29 @@ export default function Home() {
                   ))}
                 </div>
               )}
+              <div style={phoneBox}>
+                <div style={phoneHead}>
+                  <span>🗓️ 출장 일비 (Travel Allowance)</span>
+                  <InfoTip label="출장 일비 설명">
+                    BPM에서 승인된 출장 날짜를 등록하면 날짜 수 × 60,000원이 Travel 엑셀 맨 아래에
+                    출장 일비(Travel Allowance) 한 줄로 들어가요. 영수증은 필요 없어요.
+                  </InfoTip>
+                </div>
+                <div style={calBody} />
+                {allowance && (
+                  <div style={phoneItem}>
+                    <div style={{ fontSize: 13.5, color: T.text }}>
+                      {daysLabel(tripDays(trips))}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: T.textMuted, marginTop: 2 }}>
+                      {fmt(allowance.days)}일 × 60,000원 = <b style={{ color: T.text }}>{fmt(allowance.amount)}원</b>
+                    </div>
+                  </div>
+                )}
+                <button type="button" style={phoneAddBtn} onClick={() => setTripOpen(true)}>
+                  {allowance ? "출장 날짜 수정" : "+ 출장 날짜 등록"}
+                </button>
+              </div>
               {
                 <div style={phoneBox}>
                   <div style={phoneHead}>
@@ -2479,13 +2542,22 @@ export default function Home() {
             </div>
 
             <div style={{ ...modalActions, flexWrap: "wrap", alignItems: "center" }}>
-              <label style={nameInline}>
+              <label style={{ ...nameInline, marginRight: 0 }}>
                 이름
                 <input
                   style={nameInputInline}
                   placeholder="이용 기록에 남을 이름"
                   value={userName}
                   onChange={(e) => setUserName(e.target.value)}
+                />
+              </label>
+              <label style={{ ...nameInline, marginRight: "auto" }}>
+                사번
+                <input
+                  style={{ ...nameInputInline, width: 110 }}
+                  placeholder="Service Objective"
+                  value={empNo}
+                  onChange={(e) => saveEmpNo(e.target.value)}
                 />
               </label>
               <button
@@ -2512,37 +2584,59 @@ export default function Home() {
         </div>
       )}
 
+      {tripOpen && (
+        <TravelAllowanceDialog
+          trips={trips}
+          month={(monthInfo.main || monthOf(new Date().toISOString().slice(0, 10))).replace(".", "-")}
+          onSave={(t) => {
+            setTrips(t);
+            setTripOpen(false);
+          }}
+          onClose={() => setTripOpen(false)}
+        />
+      )}
+
       {nameAsk && (
-        <div style={{ ...overlay, zIndex: 60 }} onClick={() => setNameAsk(false)}>
+        <div style={{ ...overlay, zIndex: 60 }}>
           <form
             style={nameDialog}
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
-              confirmDownload(nameDraft);
+              confirmDownload(nameDraft, empDraft);
             }}
           >
-            <h2 style={modalTitle}>이름을 적어 주세요</h2>
+            <h2 style={modalTitle}>이름과 사번을 적어 주세요</h2>
             <p style={modalSub}>
-              이용 기록에 남을 이름이에요. 한 번 적으면 이 브라우저가 기억해서 다음부터는 묻지 않아요.
+              한 번 적으면 이 브라우저가 기억해서 다음부터는 묻지 않아요.
             </p>
+            <div style={nameDialogLabel}>이름 <span style={{ fontWeight: 400 }}>(이용 기록용)</span></div>
             <input
-              autoFocus
+              autoFocus={!nameDraft}
               style={nameDialogInput}
               placeholder="예: 홍길동"
               maxLength={40}
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value)}
             />
-            <div style={nameDialogNote}>건너뛰면 이름 없이 <b>익명</b>으로 기록돼요.</div>
+            <div style={nameDialogNote}>비워 두면 이름 없이 <b>익명</b>으로 기록돼요.</div>
+            <div style={nameDialogLabel}>사번 <span style={{ fontWeight: 400 }}>(엑셀 Service Objective 칸에 모두 들어가요)</span></div>
+            <input
+              autoFocus={!!nameDraft}
+              style={nameDialogInput}
+              placeholder="예: 12345678"
+              maxLength={20}
+              value={empDraft}
+              onChange={(e) => setEmpDraft(e.target.value.replace(/[^0-9A-Za-z-]/g, ""))}
+            />
             <div style={{ ...modalActions, marginTop: 16 }}>
-              <button type="button" style={ghostBtn} onClick={() => confirmDownload("")}>
-                익명으로 진행
+              <button type="button" style={ghostBtn} onClick={() => setNameAsk(false)}>
+                취소
               </button>
               <button
                 type="submit"
-                style={nameDraft.trim() ? primaryBtn : primaryBtnDisabled}
-                disabled={!nameDraft.trim()}
+                style={empDraft ? primaryBtn : primaryBtnDisabled}
+                disabled={!empDraft}
               >
                 확인 · 다운로드
               </button>
@@ -2572,7 +2666,8 @@ const nameDialogInput: CSSProperties = {
   borderRadius: T.radiusSm,
   outline: "none",
 };
-const nameDialogNote: CSSProperties = { fontSize: 12.5, color: T.textMuted, marginTop: 8 };
+const nameDialogNote: CSSProperties = { fontSize: 12.5, color: T.textMuted, marginTop: 6 };
+const nameDialogLabel: CSSProperties = { fontSize: 13, fontWeight: 700, color: T.textSub, margin: "12px 0 6px" };
 
 const wrap: CSSProperties = {
   minHeight: "100vh",

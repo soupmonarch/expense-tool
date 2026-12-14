@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.21.0",
+    date: "2026-12-14",
+    changes: [
+      "사번 자동 입력 — 한 번 적으면 엑셀 Service Objective 칸에 모든 행에 들어가요",
+      "출장 일비(Travel Allowance) 등록 — 검토 화면에서 달력으로 출장 날짜를 고르면 날짜 수 × 60,000원이 Travel 엑셀에 한 줄로 들어가요",
+    ],
+  },
+  {
     version: "2.20.2",
     date: "2026-12-11",
     changes: [

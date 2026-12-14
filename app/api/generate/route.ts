@@ -173,6 +173,7 @@ export async function POST(req: NextRequest) {
   try {
     let rows: IncomingRow[] = [];
     let batchId = "";
+    let empNo = "";
     let receiptStat: ReceiptStat | undefined;
     let who = { by: "", mode: "", device: "", calendar: "", ...clientInfo(req) };
     let receiptBytes: Uint8Array | null = null;
@@ -201,8 +202,11 @@ export async function POST(req: NextRequest) {
         mode?: unknown;
         device?: unknown;
         calendar?: unknown;
+        empNo?: unknown;
       };
       rows = Array.isArray(body.rows) ? body.rows : [];
+      // 사번: 엑셀 Service Objective 칸에만 쓴다(이용 기록에는 남기지 않는다).
+      empNo = typeof body.empNo === "string" ? body.empNo.replace(/[^0-9A-Za-z-]/g, "").slice(0, 20) : "";
       batchId = typeof body.batchId === "string" ? body.batchId : "";
       receiptStat = cleanReceiptStat(body.receipt);
       // 이용 기록: 이름(최대 40자)과 분류 방식만 받는다.
@@ -261,8 +265,8 @@ export async function POST(req: NextRequest) {
     }
 
     const [expenseBuf, travelBuf] = await Promise.all([
-      fillForm(expenseRows),
-      fillForm(travelRows),
+      fillForm(expenseRows, empNo),
+      fillForm(travelRows, empNo),
     ]);
 
     const zip = new JSZip();
