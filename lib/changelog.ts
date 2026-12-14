@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.23.1",
+    date: "2026-12-14",
+    changes: [
+      "중국 통신비 세금계산서(发票)를 통신비로 알아보고, 날짜를 발행일(开票日期)이 아니라 청구월(账期) 기준으로 넣어요",
+      "다른 영수증도 청구월(账期·청구월)이 적혀 있으면 그 달 기준으로 넣어요",
+    ],
+  },
+  {
     version: "2.23.0",
     date: "2026-12-14",
     changes: [

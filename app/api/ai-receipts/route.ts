@@ -21,7 +21,7 @@ const SYSTEM_PROMPT = [
   "You read ONE page image from a bundle of expense documents submitted by an employee of a Korean company.",
   "First decide the page kind:",
   '- "receipts": credit-card sales slips (매출전표), store receipts, tax invoices (发票, 세금계산서), payment-app screenshots (Alipay, WeChat Pay), flight itineraries/e-tickets with a price — documents that each prove one payment',
-  '- "phone": a mobile phone bill (요금명세서, 话费 invoice) from a telecom such as KT, SKT, LG U+, China Unicom, China Mobile',
+  '- "phone": a mobile phone bill from a telecom such as KT, SKT, LG U+, China Unicom (中国联通/联合网络通信), China Mobile, China Telecom. This INCLUDES a tax invoice (电子发票/发票) whose items are telecom service fees (通信服务费, 电信服务, 话费) — that is kind "phone", not "receipts"',
   '- "toll": highway toll receipts (하이패스, 통행료, 한국도로공사 영수증), usually many small receipts on one page',
   '- "none": anything else (chat screenshots, approvals, blank or cover pages)',
   "",
@@ -34,10 +34,11 @@ const SYSTEM_PROMPT = [
   '- currency: foreign card slips print a second amount line under the KRW total (e.g. "22.00 USD", "100.00 CNY", "159,000.00 KRW"). Return the 3-letter code of that line, or ""',
   "- canceled: true only for a cancellation/refund (취소, 환불, 退款, refund) or a negative amount on a card slip. In payment apps a normal payment is shown with a minus sign — that is NOT a refund",
   '- date: payment date as "YYYY.MM.DD" (for invoices the issue date; for flight itineraries/e-tickets the departure date of the first flight), time: "HH:mm" (24h), or "" if missing',
+  '- period: if the document states the billing month it is for (账期 202607, 청구월, 이용월), return it as "YYYY.MM", else ""',
   '- summary: a short English phrase (max 60 chars) saying what was paid for, usable as an expense description, without the date. e.g. "Flight Doha-Shanghai (Qatar Airways QR870)", "Dinner at Hefei Jinshang Catering", "Hotel 2 nights - Hilton Doha", "Taxi". Use "" for a plain card slip whose merchant name already says it',
   "- box: [x0, y0, x1, y1] the area covering the whole receipt as fractions 0..1 of the page width/height, origin top-left",
   "",
-  'For kind "phone", return phone: {carrier (English, e.g. "KT", "China Unicom"), period: the BILLING month "YYYY.MM" — the month the bill is for (청구월, e.g. "2026년9월 요금" → 2026.09; 账期 202607 → 2026.07), NOT the invoice issue date, total: the total amount billed on this bill (총청구요금 / 合计) as a number, roaming: the sum of all international roaming charges (국제로밍) included in that total, 0 if none, currency: 3-letter code of the bill, date: issue or due date "YYYY.MM.DD"}',
+  'For kind "phone", return phone: {carrier (English, e.g. "KT", "China Unicom"), period: the BILLING month "YYYY.MM" — the month the bill is for (청구월, e.g. "2026년9월 요금" → 2026.09; 账期 202607 in the remarks 备注 → 2026.07), NOT the invoice issue date (开票日期), total: the total amount billed on this bill (총청구요금 / 合计) as a number, roaming: the sum of all international roaming charges (국제로밍) included in that total, 0 if none, currency: 3-letter code of the bill, date: issue or due date "YYYY.MM.DD"}',
   "",
   'For kind "toll", return toll: {items: every individual toll receipt on the page as {date "YYYY.MM.DD", time "HH:mm", amount integer KRW actually paid}, statementTotal: the overall total if the page prints a summary like "총: 25건/87320원", else 0, statementCount: the number of receipts in that summary (25 in the example), else 0}',
   "",
@@ -116,6 +117,7 @@ export async function POST(req: NextRequest) {
           date: str(r.date, 10),
           time: str(r.time, 5),
           summary: str(r.summary, 80),
+          period: /^20\d{2}\.\d{2}$/.test(str(r.period, 7)) ? str(r.period, 7) : "",
           box:
             Array.isArray(r.box) && r.box.length === 4 && r.box.every((v) => typeof v === "number")
               ? (r.box as number[])

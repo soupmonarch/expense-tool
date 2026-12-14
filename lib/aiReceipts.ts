@@ -19,6 +19,7 @@ const CACHE_MAX = 80; // 저장해 둘 페이지 결과 수
 
 interface AiReceipt {
   summary?: string;
+  period?: string; // 서류에 적힌 청구월 (账期 등) "YYYY.MM"
   card?: boolean;
   docNo?: string;
   amountCurrency?: string;
@@ -95,6 +96,14 @@ function normDate(d: string): string | undefined {
   return m ? `${m[1]}.${m[2].padStart(2, "0")}.${m[3].padStart(2, "0")}` : undefined;
 }
 
+// "2026.07" → "2026.07.31"
+function monthEnd(period: string): string | undefined {
+  const m = String(period || "").match(/^(20\d{2})\.(\d{2})$/);
+  if (!m) return undefined;
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  return `${m[1]}.${m[2]}.${String(last).padStart(2, "0")}`;
+}
+
 function normTime(t: string): string | undefined {
   const m = String(t || "").match(/(\d{1,2}):(\d{2})/);
   return m ? `${m[1].padStart(2, "0")}:${m[2]}` : undefined;
@@ -167,8 +176,8 @@ export async function aiReceiptPages(
     const page = await doc.getPage(p + 1);
     const base = page.getViewport({ scale: 1 });
     // 읽는 항목이 바뀌면 끝의 번호를 올려, 예전에 저장한 결과는 다시 쓰지 않는다.
-    // :3 = 페이지 종류(통신비·하이패스)와 현지 통화 영수증까지 읽는 버전
-    const key = `${fileHash}:${p}:3`;
+    // :4 = 페이지 종류(통신비·하이패스)·현지 통화·청구월(账期)까지 읽는 버전
+    const key = `${fileHash}:${p}:4`;
     let pageData: AiPage | null = cache[key] ?? null;
     if (pageData) {
       result.cachedPages++;
@@ -265,7 +274,8 @@ export async function aiReceiptPages(
         approval: approvalKey(nonCard ? r.docNo || r.approval : r.approval),
         merchant: r.merchant || "",
         amount: Math.abs(Number(r.amount) || 0),
-        date: normDate(r.date),
+        // 청구월(账期)이 적힌 서류는 발행일이 아니라 그 달 마지막 날로
+        date: (r.period && monthEnd(r.period)) || normDate(r.date),
         time: normTime(r.time),
         canceled: !!r.canceled,
         ...(r.currency ? { currency: r.currency } : {}),
