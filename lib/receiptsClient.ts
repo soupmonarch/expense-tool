@@ -9,7 +9,7 @@
 
 import { PDFDocument } from "pdf-lib";
 import JSZip from "jszip";
-import type { ParsedReceipts, ReceiptInfo } from "./parseReceipts";
+import type { ExtraDoc, ParsedReceipts, ReceiptInfo } from "./parseReceipts";
 import {
   matchReceipts,
   receiptAmount,
@@ -42,18 +42,67 @@ export async function readJsonSafe(res: Response): Promise<any> {
   }
 }
 
-// 여러 영수증 PDF 파일을 페이지 순서대로 하나로 합친다.
-export async function mergePdfFiles(files: File[]): Promise<Uint8Array> {
-  if (files.length === 1) {
-    return new Uint8Array(await files[0].arrayBuffer());
+export const isImageFile = (f: File) =>
+  /^image\/(jpeg|png)$/.test(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+
+// 사진(JPG/PNG)을 A4 한 페이지 가운데에 맞춰 넣는다.
+async function addImagePage(out: PDFDocument, f: File) {
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const img =
+    f.type === "image/png" || /\.png$/i.test(f.name)
+      ? await out.embedPng(bytes)
+      : await out.embedJpg(bytes);
+  const W = 595.28, H = 841.89, M = 28; // A4 (pt), 여백
+  const s = Math.min((W - 2 * M) / img.width, (H - 2 * M) / img.height);
+  const page = out.addPage([W, H]);
+  page.drawImage(img, {
+    x: (W - img.width * s) / 2,
+    y: (H - img.height * s) / 2,
+    width: img.width * s,
+    height: img.height * s,
+  });
+}
+
+// 여러 영수증 파일(PDF·사진)을 페이지 순서대로 하나의 PDF로 합친다.
+// starts: 파일마다 합친 PDF에서 시작하는 페이지 번호(0부터).
+export async function mergeReceiptFiles(
+  files: File[],
+): Promise<{ bytes: Uint8Array; starts: number[] }> {
+  if (files.length === 1 && !isImageFile(files[0])) {
+    return { bytes: new Uint8Array(await files[0].arrayBuffer()), starts: [0] };
   }
   const out = await PDFDocument.create();
+  const starts: number[] = [];
   for (const f of files) {
-    const src = await PDFDocument.load(new Uint8Array(await f.arrayBuffer()));
+    starts.push(out.getPageCount());
+    if (isImageFile(f)) {
+      await addImagePage(out, f);
+      continue;
+    }
+    const src = await PDFDocument.load(new Uint8Array(await f.arrayBuffer()), {
+      ignoreEncryption: true,
+    });
     const pages = await out.copyPages(src, src.getPageIndices());
     for (const pg of pages) out.addPage(pg);
   }
-  return await out.save();
+  return { bytes: await out.save(), starts };
+}
+
+export async function mergePdfFiles(files: File[]): Promise<Uint8Array> {
+  return (await mergeReceiptFiles(files)).bytes;
+}
+
+// 합친 PDF에서 몇 페이지만 떼어 새 PDF 파일로 만든다 (통신비·하이패스 영수증 첨부용).
+export async function extractPagesAsFile(
+  bytes: Uint8Array,
+  pages: number[],
+  name: string,
+): Promise<File> {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, pages);
+  for (const pg of copied) out.addPage(pg);
+  return new File([(await out.save()) as BlobPart], name, { type: "application/pdf" });
 }
 
 // 지정한 페이지 범위만 담은 새 PDF 바이트를 만든다.
@@ -164,21 +213,27 @@ export async function parseReceiptsRemote(
     if (!sample && parsed.sample) sample = parsed.sample;
   }
 
-  // 글자가 없는 페이지: "AI로 영수증 읽기"가 켜져 있으면 AI 로, 아니면 OCR 로 읽는다.
+  // 카드 전표로 읽지 못한 페이지: "AI로 영수증 읽기"가 켜져 있으면 AI 가 페이지마다
+  // 종류(영수증·통신비·하이패스 …)를 판단해 읽고, 아니면 글자 없는 페이지만 OCR 로 읽는다.
   // AI 가 실패한 페이지는 OCR 로 대신 읽는다(실패해도 나머지 결과는 유지).
   let ocrPages = 0;
   const ai = { pages: 0, cached: 0, tokens: 0 };
   let ocrQueue = ocrTargets;
-  if (ocrTargets.length > 0 && options.useAi) {
+  const extras: ExtraDoc[] = [];
+  const withSlip = new Set(receipts.map((r) => r.page));
+  const aiTargets = Array.from({ length: pageCount }, (_, i) => i).filter((i) => !withSlip.has(i));
+  if (aiTargets.length > 0 && options.useAi) {
     try {
       const { aiReceiptPages } = await import("./aiReceipts");
-      const r = await aiReceiptPages(bytes, ocrTargets, onProgress);
+      const r = await aiReceiptPages(bytes, aiTargets, onProgress);
       receipts.push(...r.receipts);
+      extras.push(...r.extras);
       ai.pages = r.aiPages;
       ai.cached = r.cachedPages;
       ai.tokens = r.inputTokens + r.outputTokens;
       if (r.error) errors.push("AI 인식 일부 실패(OCR로 대신 읽음): " + r.error);
-      ocrQueue = r.failedPages;
+      const ocrSet = new Set(ocrTargets);
+      ocrQueue = r.failedPages.filter((p) => ocrSet.has(p));
     } catch (e: any) {
       errors.push("AI 인식 실패(OCR로 대신 읽음): " + (e?.message || e));
     }
@@ -198,6 +253,7 @@ export async function parseReceiptsRemote(
 
   return {
     receipts,
+    ...(extras.length ? { extras } : {}),
     pageCount,
     error: errors.length ? errors.join(" / ") : undefined,
     sample: receipts.length === 0 ? sample : undefined,
@@ -302,9 +358,10 @@ export async function appendExtraReceipts(
   zipBlob: Blob,
   files: File[],
   reportLine: string,
+  target: "Expense_Receipts.pdf" | "Travel_Receipts.pdf" = "Expense_Receipts.pdf",
 ): Promise<Blob> {
   const zip = await JSZip.loadAsync(zipBlob);
-  const existing = zip.file("Expense_Receipts.pdf");
+  const existing = zip.file(target);
   const out = existing
     ? await PDFDocument.load(await existing.async("uint8array"))
     : await PDFDocument.create();
@@ -315,22 +372,10 @@ export async function appendExtraReceipts(
       const pages = await out.copyPages(src, src.getPageIndices());
       for (const pg of pages) out.addPage(pg);
     } else {
-      const img =
-        f.type === "image/png" || /\.png$/i.test(f.name)
-          ? await out.embedPng(bytes)
-          : await out.embedJpg(bytes);
-      const W = 595.28, H = 841.89, M = 28; // A4 (pt), 여백
-      const s = Math.min((W - 2 * M) / img.width, (H - 2 * M) / img.height);
-      const page = out.addPage([W, H]);
-      page.drawImage(img, {
-        x: (W - img.width * s) / 2,
-        y: (H - img.height * s) / 2,
-        width: img.width * s,
-        height: img.height * s,
-      });
+      await addImagePage(out, f);
     }
   }
-  zip.file("Expense_Receipts.pdf", await out.save());
+  zip.file(target, await out.save());
   const rep = zip.file("영수증_리포트.txt");
   const prev = rep ? await rep.async("string") : "";
   zip.file("영수증_리포트.txt", (prev ? prev + "\n\n" : "") + reportLine);

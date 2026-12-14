@@ -94,7 +94,8 @@ export default function GuidePage() {
               <tr>
                 <td style={tdHead}>엑셀 + 영수증</td>
                 <td style={td}>
-                  <b>가장 추천.</b> 엑셀로 분류하고, 영수증을 엑셀 순서에 맞춰 붙여 줘요.
+                  <b>가장 추천.</b> 엑셀과 영수증 중 <b>건수가 더 많은 쪽</b>으로 양식을 만들고, 영수증을 순서에 맞춰
+                  붙여 줘요. 다른 쪽에만 있는 건은 검토 창에 따로 알려 줘요.
                 </td>
               </tr>
               <tr>
@@ -107,6 +108,15 @@ export default function GuidePage() {
               </tr>
             </tbody>
           </table>
+          <p style={p}>
+            카드 영수증 말고도 <b>휴대폰 요금 명세서, 하이패스 영수증, 세금계산서(发票), 결제 화면 사진(JPG·PNG)</b>을
+            함께 올려도 돼요. AI가 종류를 알아보고 읽어요.
+          </p>
+          <ul style={ul}>
+            <li>통신비: 로밍을 뺀 금액은 최대 80,000원까지 한 줄, 로밍 요금은 따로 한 줄. 해외 휴대폰 요금은 그 통화 그대로 한 줄.</li>
+            <li>하이패스: 모두 더해 한 줄 (Travel 엑셀, Parking and Toll Charges).</li>
+            <li>원화가 찍혀 있지 않은 현지 영수증(위안화만 있는 发票 등)은 그 통화 그대로 들어가요.</li>
+          </ul>
           <p style={p}>파일을 올린 뒤 <b>분류하기</b>를 누르면 끝이에요.</p>
           <Shot src="/guide/01-upload.webp" w={1368} h={1052} narrow>
             첫 화면 — 엑셀과 영수증 PDF를 한 칸에 올린 모습

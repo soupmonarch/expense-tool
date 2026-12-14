@@ -6,27 +6,49 @@ import { recordAiUsage } from "@/lib/aiUsage";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-// AI 영수증 인식: 브라우저가 그린 영수증 PDF 한 페이지 그림(JPEG)을 받아
-// AI(이미지 입력 모델)에게 그 페이지의 영수증을 모두 읽게 한다.
-// 양식이 정해져 있지 않으므로 처음 보는 카드사·가게 영수증도 읽을 수 있다.
+// AI 영수증 인식: 브라우저가 그린 PDF 한 페이지(또는 사진) 그림(JPEG)을 받아
+// AI(이미지 입력 모델)가 페이지 종류를 판단하고 필요한 값을 읽는다.
+//   receipts : 카드 매출전표·가게 영수증·세금계산서(发票)·결제앱 캡처·항공권 등 결제 1건씩
+//   phone    : 휴대폰 요금 명세서 (KT, SKT, China Unicom …)
+//   toll     : 하이패스·통행료 영수증 (한 페이지에 여러 장)
+//   none     : 그 밖의 것 (채팅 캡처, 승인 화면 등)
+// 양식이 정해져 있지 않으므로 처음 보는 영수증·외국어 영수증도 읽을 수 있다.
 // 그림은 저장하지 않고 OpenAI 호출에만 쓴다.
 
 const MAX_IMAGE_CHARS = 4_000_000; // data URL 길이 상한 (Vercel 요청 4.5MB 한도 안쪽)
 
 const SYSTEM_PROMPT = [
-  "You read Korean credit-card sales slips (매출전표, 카드 영수증) from an image of ONE PDF page.",
-  "A page may contain zero or more receipts in ANY layout (1, 2, 4 per page, rotated, store receipts, etc.).",
-  "For EACH receipt on the page, in reading order (top-to-bottom, left-to-right), return:",
-  '- approval: the card approval number (승인번호) digits only, or "" if none is printed',
-  "- merchant: the merchant name (가맹점명/상호) exactly as printed; join it if wrapped onto two lines",
-  "- amount: the total charged in KRW (거래금액/합계/결제금액) as a positive integer. For foreign transactions use the KRW amount, never the USD/foreign amount",
-  '- currency: foreign slips print a second amount line under the KRW total (e.g. "22.00 USD", "100.00 CNY", "159,000.00 KRW"). Return the 3-letter code of that line, or "" if there is no such line',
-  "- canceled: true if it is a cancellation/refund (취소, 환불, 매입취소) or the amount is printed negative",
-  '- date: transaction date as "YYYY.MM.DD", time: "HH:mm" (24h), or "" if missing',
+  "You read ONE page image from a bundle of expense documents submitted by an employee of a Korean company.",
+  "First decide the page kind:",
+  '- "receipts": credit-card sales slips (매출전표), store receipts, tax invoices (发票, 세금계산서), payment-app screenshots (Alipay, WeChat Pay), flight itineraries/e-tickets with a price — documents that each prove one payment',
+  '- "phone": a mobile phone bill (요금명세서, 话费 invoice) from a telecom such as KT, SKT, LG U+, China Unicom, China Mobile',
+  '- "toll": highway toll receipts (하이패스, 통행료, 한국도로공사 영수증), usually many small receipts on one page',
+  '- "none": anything else (chat screenshots, approvals, blank or cover pages)',
+  "",
+  'For kind "receipts", return receipts: one object per payment, in reading order (top-to-bottom, left-to-right):',
+  '- card: true if it is a credit-card sales slip showing a card number, false otherwise',
+  '- approval: the card approval number (승인번호) digits only, or ""',
+  '- docNo: for non-card documents, the invoice number (发票号码), order number (订单号) or ticket number, digits only, or ""',
+  "- merchant: the merchant/seller name exactly as printed (join it if wrapped onto two lines). If it is not Korean or English, translate it into short natural English without legal suffixes such as Co., Ltd. (e.g. 合肥市槿尚餐饮管理有限公司 → Hefei Jinshang Catering). For flights use the airline and route (e.g. Qatar Airways DOH-PVG)",
+  '- amount and amountCurrency: if a KRW amount (원, KRW) is printed, amount is that KRW total as a positive integer and amountCurrency is "KRW" (for foreign card slips use the KRW line, never the foreign amount). If NO KRW amount is printed at all (e.g. a Chinese invoice in ¥/元), amount is the total in the printed currency with decimals and amountCurrency is its 3-letter code (CNY for ¥/元/RMB, QAR, USD, SGD …)',
+  '- currency: foreign card slips print a second amount line under the KRW total (e.g. "22.00 USD", "100.00 CNY", "159,000.00 KRW"). Return the 3-letter code of that line, or ""',
+  "- canceled: true only for a cancellation/refund (취소, 환불, 退款, refund) or a negative amount on a card slip. In payment apps a normal payment is shown with a minus sign — that is NOT a refund",
+  '- date: payment date as "YYYY.MM.DD" (for invoices the issue date), time: "HH:mm" (24h), or "" if missing',
   "- box: [x0, y0, x1, y1] the area covering the whole receipt as fractions 0..1 of the page width/height, origin top-left",
+  "",
+  'For kind "phone", return phone: {carrier (English, e.g. "KT", "China Unicom"), period: the usage month "YYYY.MM", total: the total amount billed on this bill (총청구요금 / 合计) as a number, roaming: the sum of all international roaming charges (국제로밍) included in that total, 0 if none, currency: 3-letter code of the bill, date: issue or due date "YYYY.MM.DD"}',
+  "",
+  'For kind "toll", return toll: {items: every individual toll receipt on the page as {date "YYYY.MM.DD", time "HH:mm", amount integer KRW actually paid}, statementTotal: the overall total if the page prints a summary like "총: 25건/87320원", else 0}',
+  "",
   "Do not invent values. Ignore card numbers and personal data other than the fields above.",
-  'Respond with JSON only: {"receipts":[...]} (empty list if the page has no receipt).',
+  'Respond with JSON only: {"kind": "...", "receipts": [...], "phone": {...} or null, "toll": {...} or null}.',
 ].join("\n");
+
+const num = (v: unknown): number =>
+  Number(String(v ?? "").replace(/[^0-9.\-]/g, "")) || 0;
+const code3 = (v: unknown): string =>
+  /^[A-Z]{3}$/.test(String(v ?? "").trim()) ? String(v).trim() : "";
+const str = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
 
 export async function POST(req: NextRequest) {
   try {
@@ -58,7 +80,7 @@ export async function POST(req: NextRequest) {
         {
           role: "user",
           content: [
-            { type: "text", text: "이 페이지에 있는 영수증을 모두 읽어 주세요." },
+            { type: "text", text: "이 페이지의 종류를 판단하고 값을 읽어 주세요." },
             { type: "image_url", image_url: { url: image, detail: "high" } },
           ],
         },
@@ -67,26 +89,64 @@ export async function POST(req: NextRequest) {
     await recordAiUsage("receipt", model, resp.usage);
 
     const parsed = JSON.parse(resp.choices[0]?.message?.content || "{}") as {
+      kind?: string;
       receipts?: unknown[];
+      phone?: Record<string, unknown> | null;
+      toll?: Record<string, unknown> | null;
     };
-    const receipts = (Array.isArray(parsed.receipts) ? parsed.receipts : [])
+    const kind = ["receipts", "phone", "toll", "none"].includes(String(parsed.kind))
+      ? String(parsed.kind)
+      : "receipts";
+    const receipts = (kind === "receipts" && Array.isArray(parsed.receipts) ? parsed.receipts : [])
       .filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
-      .map((r) => ({
-        approval: String(r.approval ?? "").replace(/[^0-9]/g, ""),
-        merchant: String(r.merchant ?? "").trim().slice(0, 120),
-        amount: Math.abs(Math.round(Number(String(r.amount ?? "").replace(/[^0-9.\-]/g, "")) || 0)),
-        canceled: r.canceled === true || String(r.amount ?? "").trim().startsWith("-"),
-        currency: /^[A-Z]{3}$/.test(String(r.currency ?? "")) ? String(r.currency) : "",
-        date: String(r.date ?? "").trim().slice(0, 10),
-        time: String(r.time ?? "").trim().slice(0, 5),
-        box:
-          Array.isArray(r.box) && r.box.length === 4 && r.box.every((v) => typeof v === "number")
-            ? (r.box as number[])
-            : null,
-      }));
+      .map((r) => {
+        const amountCurrency = code3(r.amountCurrency) || "KRW";
+        const raw = Math.abs(num(r.amount));
+        return {
+          card: r.card !== false,
+          approval: String(r.approval ?? "").replace(/[^0-9]/g, ""),
+          docNo: String(r.docNo ?? "").replace(/[^0-9]/g, "").slice(0, 40),
+          merchant: str(r.merchant, 120),
+          // 원화는 정수, 현지 통화는 소수점 둘째 자리까지
+          amount: amountCurrency === "KRW" ? Math.round(raw) : Math.round(raw * 100) / 100,
+          amountCurrency,
+          canceled: r.canceled === true,
+          currency: code3(r.currency),
+          date: str(r.date, 10),
+          time: str(r.time, 5),
+          box:
+            Array.isArray(r.box) && r.box.length === 4 && r.box.every((v) => typeof v === "number")
+              ? (r.box as number[])
+              : null,
+        };
+      });
+    const ph = kind === "phone" && parsed.phone && typeof parsed.phone === "object" ? parsed.phone : null;
+    const phone = ph
+      ? {
+          carrier: str(ph.carrier, 60),
+          period: str(ph.period, 7),
+          total: Math.abs(num(ph.total)),
+          roaming: Math.abs(num(ph.roaming)),
+          currency: code3(ph.currency) || "KRW",
+          date: str(ph.date, 10),
+        }
+      : null;
+    const tl = kind === "toll" && parsed.toll && typeof parsed.toll === "object" ? parsed.toll : null;
+    const toll = tl
+      ? {
+          items: (Array.isArray(tl.items) ? tl.items : [])
+            .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+            .map((x) => ({ date: str(x.date, 10), time: str(x.time, 5), amount: Math.round(Math.abs(num(x.amount))) }))
+            .filter((x) => x.amount > 0),
+          statementTotal: Math.round(Math.abs(num(tl.statementTotal))),
+        }
+      : null;
 
     return NextResponse.json({
+      kind,
       receipts,
+      phone,
+      toll,
       model,
       usage: {
         input: resp.usage?.prompt_tokens ?? 0,

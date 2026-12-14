@@ -22,12 +22,15 @@ import {
 import {
   appendExtraReceipts,
   attachReceiptsToZip,
-  mergePdfFiles,
+  extractPagesAsFile,
+  isImageFile,
+  mergeReceiptFiles,
   parseReceiptsRemote,
   readJsonSafe,
   receiptStats,
 } from "@/lib/receiptsClient";
 import type { ParsedReceipts } from "@/lib/parseReceipts";
+import { extraRows, PHONE_CATEGORY } from "@/lib/extraDocs";
 import { matchReceipts, receiptAmount, type Half, type RowMeta } from "@/lib/buildReceiptPdf";
 import { normalizeMerchant } from "@/lib/normalize";
 import {
@@ -131,15 +134,20 @@ interface Payload {
   description?: string; // 엑셀 Description (영어). 비어 있으면 서버가 기본 문장을 쓴다.
 }
 
-// 실험실: 개인 카드로 낸 통신비 영수증 1건 (검토 화면에서 직접 추가)
+// 엑셀 맨 아래에 붙는 통신비·하이패스 1행.
+//   auto: 올린 영수증에서 AI 가 찾아 넣은 것 (통신비 8만원 한도·로밍 분리, 하이패스 합계)
+//   아니면 검토 화면에서 직접 추가한 개인카드 통신비
 interface PhoneItem {
   key: string;
-  file: File;
+  file: File | null; // 붙일 영수증 (로밍 행은 명세서가 통신비 행에 이미 붙어 없음)
   date: string; // input[type=date] 값 "2026-09-30"
   merchant: string;
   amount: string;
+  currency: string;
+  category: string;
+  auto?: boolean;
+  note?: string;
 }
-const PHONE_CATEGORY = "KR-TELEPHONE EXPENSES";
 
 // 캘린더 일정 구분용 키
 const calKey = (e: CalEvent) => `${e.start}|${e.title}`;
@@ -167,6 +175,11 @@ function fmt(n: number): string {
   return (n || 0).toLocaleString("ko-KR");
 }
 
+// 금액 + 단위: 원화는 "9,300원", 현지 통화로 넣은 영수증은 "9,300 CNY"
+function money(n: number, currency?: string): string {
+  return !currency || currency === "KRW" ? `${fmt(n)}원` : `${fmt(n)} ${currency}`;
+}
+
 // 결제일("2026.08.03", "2026-08-03 12:00" 등)에서 결제월 "2026.08" 을 뽑는다. 못 읽으면 "".
 function monthOf(date?: string): string {
   const m = String(date || "").match(/(20\d{2})[.\-/년\s]*(\d{1,2})/);
@@ -186,13 +199,22 @@ export default function Home() {
   // 작업 방식은 올린 파일로 정한다: 엑셀+PDF → both, PDF만 → pdf, 엑셀만 → excel.
   // '이어하기'로 불러온 작업은 저장된 방식을 그대로 쓴다(새 파일을 올리면 풀림).
   const [restoredMode, setRestoredMode] = useState<"excel" | "pdf" | "both" | null>(null);
-  const mode: "excel" | "pdf" | "both" =
+  const baseMode: "excel" | "pdf" | "both" =
     restoredMode ??
     (files.length > 0 && receiptFiles.length > 0
       ? "both"
       : receiptFiles.length > 0
         ? "pdf"
         : "excel");
+  // 엑셀+PDF를 함께 올렸을 때 건수가 더 많은 쪽으로 행을 만든다. 영수증 쪽이 많으면
+  // 이후 과정(검토·다운로드)은 'PDF만' 방식과 똑같이 동작한다.
+  const [sourceInfo, setSourceInfo] = useState<{
+    source: "excel" | "pdf";
+    counts: { excel: number; pdf: number };
+    otherOnly: { date: string; merchant: string; amount: number }[];
+  } | null>(null);
+  const mode: "excel" | "pdf" | "both" =
+    baseMode === "both" && sourceInfo?.source === "pdf" ? "pdf" : baseMode;
   // 오른쪽 위 메뉴(☰) 열림
   const [menuOpen, setMenuOpen] = useState(false);
   // 영수증 읽는 방법: 기본은 AI, "더보기"에서 OCR 로 바꿀 수 있다. 브라우저에 기억한다.
@@ -257,6 +279,8 @@ export default function Home() {
         date: "",
         merchant: "통신비",
         amount: "",
+        currency: "KRW",
+        category: PHONE_CATEGORY,
       })),
     ]);
   }
@@ -280,15 +304,16 @@ export default function Home() {
       }]
     : [];
   // 엑셀에 넣을 통신비 행: 금액을 적은 것만. Expense 맨 아래에 붙는다.
-  const phoneReady = phoneItems.filter((p) => Number(p.amount.replace(/[^0-9]/g, "")) > 0);
+  const itemAmount = (p: PhoneItem) => Number(p.amount.replace(/[^0-9.]/g, "")) || 0;
+  const phoneReady = phoneItems.filter((p) => itemAmount(p) > 0);
   const phoneRows: Payload[] = phoneReady.map((p) => ({
     date: p.date.replace(/-/g, "."),
     merchant: p.merchant.trim() || "통신비",
-    amount: Number(p.amount.replace(/[^0-9]/g, "")),
-    currency: "KRW",
-    category: PHONE_CATEGORY,
+    amount: itemAmount(p),
+    currency: p.currency || "KRW",
+    category: p.category || PHONE_CATEGORY,
     approval: "",
-    source: "manual",
+    source: p.auto ? "auto" : "manual",
   }));
   // 실제로 AI 를 쓰는지: 사용자가 OCR 을 고르지 않았고 서버에 AI 키가 있을 때
   const useAiReader = aiReceipt && aiInfo?.available !== false;
@@ -419,6 +444,8 @@ export default function Home() {
 
   function resetResults() {
     setRestoredMode(null);
+    setSourceInfo(null);
+    setPhoneItems((prev) => prev.filter((p) => !p.auto));
     setRows(null);
     setStats(null);
     setError(null);
@@ -445,6 +472,7 @@ export default function Home() {
   const receiptCache = useRef<{
     key: string;
     bytes: Uint8Array;
+    starts: number[]; // 파일마다 합친 PDF에서 시작하는 페이지
     parsed: ParsedReceipts;
   } | null>(null);
 
@@ -566,11 +594,11 @@ export default function Home() {
     setProgress(
       receiptFiles.length > 1 ? "영수증 PDF 병합 중…" : "영수증 PDF 준비 중…",
     );
-    const bytes = await mergePdfFiles(receiptFiles);
+    const { bytes, starts } = await mergeReceiptFiles(receiptFiles);
     const parsed = await parseReceiptsRemote(bytes, setProgress, {
       useAi: useAiReader,
     });
-    const entry = { key, bytes, parsed };
+    const entry = { key, bytes, starts, parsed };
     receiptCache.current = entry;
     return entry;
   }
@@ -600,6 +628,37 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finalOpen, mode, receiptFiles]);
 
+  // 영수증에서 찾은 통신비·하이패스 → 맨 아래 행으로 자동 추가 (직접 추가한 것은 그대로)
+  useEffect(() => {
+    const rc = receiptCache.current;
+    if (!receiptParsed || !rc || rc.parsed !== receiptParsed) return;
+    const drafts = extraRows(receiptParsed.extras, rc.starts);
+    let cancelled = false;
+    (async () => {
+      const items: PhoneItem[] = [];
+      for (const d of drafts) {
+        const file = d.pages.length
+          ? await extractPagesAsFile(rc.bytes, d.pages, `${d.merchant}.pdf`)
+          : null;
+        items.push({
+          key: `auto-${d.kind}-${d.pages.join("_")}-${d.merchant}`,
+          file,
+          date: d.date.replace(/\./g, "-"),
+          merchant: d.merchant,
+          amount: String(d.amount),
+          currency: d.currency,
+          category: d.category,
+          auto: true,
+          note: d.note,
+        });
+      }
+      if (!cancelled) setPhoneItems((prev) => [...prev.filter((p) => !p.auto), ...items]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [receiptParsed]);
+
   function removeExcelFile(i: number) {
     setFiles((prev) => prev.filter((_, idx) => idx !== i));
     resetResults();
@@ -614,7 +673,8 @@ export default function Home() {
     const all = Array.from(list || []);
     if (all.length === 0) return;
     const excel = all.filter((f) => /\.(xlsx?|csv)$/i.test(f.name));
-    const pdf = all.filter((f) => /\.pdf$/i.test(f.name));
+    // PDF와 사진(JPG·PNG)은 모두 영수증으로 받는다 (사진은 AI 가 읽음)
+    const pdf = all.filter((f) => /\.pdf$/i.test(f.name) || isImageFile(f));
     const other = all.length - excel.length - pdf.length;
     if (excel.length) setFiles((prev) => [...prev, ...excel]);
     if (pdf.length) setReceiptFiles((prev) => [...prev, ...pdf]);
@@ -643,14 +703,15 @@ export default function Home() {
     setCalPick({});
     setCalEvents(null);
     setRemovedIds([]);
+    setSourceInfo(null);
     try {
       const fd = new FormData();
-      fd.append("mode", mode);
-      if (mode !== "pdf") for (const f of files) fd.append("file", f);
+      fd.append("mode", baseMode);
+      if (baseMode !== "pdf") for (const f of files) fd.append("file", f);
       // 영수증 PDF는 서버로 통째로 올리지 않는다(4.5MB 한도 →
-      // "Request Entity Too Large" 오류 방지). PDF만 모드에서는
-      // 브라우저에서 조각 파싱한 결과(JSON)만 전달한다.
-      if (mode === "pdf") {
+      // "Request Entity Too Large" 오류 방지). 브라우저에서 조각 파싱한
+      // 결과(JSON)만 전달한다. (엑셀+PDF면 서버가 건수를 비교해 많은 쪽을 쓴다)
+      if (baseMode !== "excel" && receiptFiles.length > 0) {
         const rc = await ensureReceiptsParsed();
         fd.append(
           "receiptData",
@@ -662,7 +723,7 @@ export default function Home() {
         );
       }
       setProgress(
-        mode === "pdf"
+        baseMode === "pdf"
           ? "분류 결과 정리 중…"
           : "카드 내역 업로드 및 AI 분류 중… (내역이 많으면 1분 이상 걸릴 수 있어요)",
       );
@@ -681,6 +742,12 @@ export default function Home() {
       );
       setRows(newRows);
       setStats(data.stats);
+      if (baseMode === "both" && data.counts)
+        setSourceInfo({
+          source: data.source === "pdf" ? "pdf" : "excel",
+          counts: data.counts,
+          otherOnly: Array.isArray(data.otherOnly) ? data.otherOnly : [],
+        });
       setPersistent(!!data.persistent);
       setAiDiag(data.aiDiagnostic || null);
       setCancelQuestions(questions);
@@ -1132,12 +1199,19 @@ export default function Home() {
         blob = await attachReceiptsToZip(blob, payload, rc.bytes, rc.parsed);
       }
       if (phoneReady.length > 0) {
-        setProgress("통신비 영수증 붙이는 중…");
-        blob = await appendExtraReceipts(
-          blob,
-          phoneReady.map((p) => p.file),
-          `통신비(개인카드) 영수증 ${phoneReady.length}건을 Expense 엑셀 맨 아래 행과 Expense_Receipts.pdf 맨 뒤에 추가했습니다.`,
-        );
+        setProgress("통신비·하이패스 영수증 붙이는 중…");
+        // 엑셀 행 순서와 같게: Expense 쪽(통신비)과 Travel 쪽(하이패스)을 각 PDF 맨 뒤에
+        for (const travel of [false, true]) {
+          const list = phoneReady.filter((p) => isTravelCategory(p.category) === travel);
+          const files = list.map((p) => p.file).filter((f): f is File => !!f);
+          if (files.length === 0) continue;
+          blob = await appendExtraReceipts(
+            blob,
+            files,
+            `${travel ? "하이패스" : "통신비"} ${list.length}행을 ${travel ? "Travel" : "Expense"} 엑셀 맨 아래와 ${travel ? "Travel" : "Expense"}_Receipts.pdf 맨 뒤에 추가했습니다.`,
+            travel ? "Travel_Receipts.pdf" : "Expense_Receipts.pdf",
+          );
+        }
       }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1182,8 +1256,9 @@ export default function Home() {
   const finalUnclassified = finalPayload.filter(
     (p) => !VALID_CATEGORIES.has(p.category),
   ).length;
+  // 합계는 원화 행만 더한다 (현지 통화로 넣은 영수증은 따로 표시)
   const sumAmount = (list: Payload[]) =>
-    list.reduce((s, p) => s + (p.amount || 0), 0);
+    list.reduce((s, p) => s + ((p.currency || "KRW") === "KRW" ? p.amount || 0 : 0), 0);
 
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
   const cannotDownload =
@@ -1306,7 +1381,7 @@ export default function Home() {
                   {at.group === "travel" ? "Travel" : "Expense"} {at.index + 1}
                 </b>
               )}{" "}
-              · {row.merchant || "(가맹점명 없음)"} · {fmt(row.amount)}원
+              · {row.merchant || "(가맹점명 없음)"} · {money(row.amount, row.currency)}
             </>
           ) : (
             "왼쪽 목록에서 행을 누르면 영수증이 보여요"
@@ -1500,7 +1575,7 @@ export default function Home() {
                   {p.merchant || "(가맹점명 없음)"}
                   {p.cancel ? " (부분취소 반영)" : ""}
                 </span>
-                <span style={listAmount}>{fmt(p.amount)}원</span>
+                <span style={listAmount}>{money(p.amount, p.currency)}</span>
                 {p.id !== undefined && (
                   <button
                     type="button"
@@ -1775,7 +1850,7 @@ export default function Home() {
           <input
             ref={inputRef}
             type="file"
-            accept=".xls,.xlsx,.csv,.pdf"
+            accept=".xls,.xlsx,.csv,.pdf,.jpg,.jpeg,.png"
             multiple
             onChange={(e) => {
               addAnyFiles(e.target.files);
@@ -2030,8 +2105,8 @@ export default function Home() {
                 </div>
                 {phoneRows.length > 0 && (
                   <div>
-                    📱 통신비(개인카드) {fmt(phoneRows.length)}건 · {fmt(sumAmount(phoneRows))}원
-                    <span style={{ color: T.textMuted }}> (Expense 맨 아래)</span>
+                    📱 통신비·하이패스 {fmt(phoneRows.length)}건 · {fmt(sumAmount(phoneRows))}원
+                    <span style={{ color: T.textMuted }}> (각 엑셀 맨 아래)</span>
                   </div>
                 )}
                 {allowance && (
@@ -2141,6 +2216,32 @@ export default function Home() {
                   &apos;영수증 없음&apos; 표시를 확인하고, 빠진 영수증을 추가로
                   첨부해 주세요.
                 </div>
+              )}
+              {sourceInfo && (
+                <details style={leftoverBox}>
+                  <summary style={leftoverSummary}>
+                    📋 엑셀 {fmt(sourceInfo.counts.excel)}건 · 영수증{" "}
+                    {fmt(sourceInfo.counts.pdf)}장 → 더 많은{" "}
+                    {sourceInfo.source === "pdf" ? "영수증" : "엑셀"} 기준으로 만들었어요
+                    {sourceInfo.otherOnly.length > 0
+                      ? ` · ${sourceInfo.source === "pdf" ? "엑셀" : "영수증"}에만 있는 ${fmt(sourceInfo.otherOnly.length)}건은 빠져요`
+                      : " ✅"}
+                  </summary>
+                  {sourceInfo.otherOnly.length > 0 && (
+                    <div style={leftoverRow}>
+                      아래 건이 필요하면{" "}
+                      {sourceInfo.source === "pdf"
+                        ? "그 영수증을 PDF로 함께 올려 주세요."
+                        : "카드 내역 엑셀에 들어 있는지 확인해 주세요."}
+                    </div>
+                  )}
+                  {sourceInfo.otherOnly.map((o, i) => (
+                    <div key={i} style={leftoverRow}>
+                      {o.date || "(날짜 없음)"} · {o.merchant || "(가맹점명 없음)"}
+                      {o.amount ? ` · ${fmt(o.amount)}원` : ""}
+                    </div>
+                  ))}
+                </details>
               )}
               {receiptMatch && receiptMatch.leftover.length > 0 && (
                 <details style={leftoverBox}>
@@ -2427,7 +2528,7 @@ export default function Home() {
                     <div key={r.id} style={removedRow}>
                       <span style={listDate}>{r.date || "날짜?"}</span>
                       <span style={listMerchant}>{r.merchant || "(가맹점명 없음)"}</span>
-                      <span style={listAmount}>{fmt(r.amount)}원</span>
+                      <span style={listAmount}>{money(r.amount, r.currency)}</span>
                       <button
                         type="button"
                         style={calLink}
@@ -2465,21 +2566,30 @@ export default function Home() {
               {
                 <div style={phoneBox}>
                   <div style={phoneHead}>
-                    <span>📱 통신비 추가 (개인카드)</span>
-                    <InfoTip label="통신비 추가 설명">
-                      개인 카드로 낸 통신비 영수증(PDF·JPG·PNG)을 올리고 날짜·금액을 적어 주세요. Expense
-                      통신비(TELEPHONE EXPENSES)로 엑셀 맨 아래에 들어가고, 영수증은 Expense 영수증 PDF 맨 뒤에
-                      붙어요. 금액이 비어 있으면 빠져요.
+                    <span>📱 통신비 · 하이패스</span>
+                    <InfoTip label="통신비·하이패스 설명">
+                      올린 영수증에 휴대폰 요금 명세서나 하이패스 영수증이 있으면 AI가 찾아 여기에 넣어요.
+                      <br />· 통신비: 로밍을 뺀 금액을 최대 80,000원까지 한 줄, 로밍 요금은 따로 한 줄 (TELEPHONE
+                      EXPENSES). 해외 통신비(중국 휴대폰 등)는 한도와 별개로 그 통화 그대로 한 줄.
+                      <br />· 하이패스: 모두 더해 한 줄 (Parking and Toll Charges, Travel 엑셀).
+                      <br />각 엑셀 맨 아래에 들어가고 영수증은 영수증 PDF 맨 뒤에 붙어요. 금액은 고칠 수 있고, 비우면
+                      빠져요. 개인카드로 낸 통신비 영수증은 아래 버튼으로 직접 추가할 수도 있어요.
                     </InfoTip>
-                    <span style={labBadge}>실험실</span>
                   </div>
                   <div style={calBody} />
                   {phoneItems.map((p) => {
-                    const empty = !(Number(p.amount.replace(/[^0-9]/g, "")) > 0);
+                    const empty = !(itemAmount(p) > 0);
                     return (
                       <div key={p.key} style={phoneItem}>
                         <div style={phoneFileRow}>
-                          <span style={phoneFileName}>🧾 {p.file.name}</span>
+                          <span style={phoneFileName}>
+                            {p.auto ? "✨ " : "🧾 "}
+                            {p.file ? p.file.name : p.merchant}
+                            <span style={{ color: T.textMuted, fontWeight: 400 }}>
+                              {" "}
+                              · {isTravelCategory(p.category) ? "하이패스 (Travel)" : "통신비 (Expense)"}
+                            </span>
+                          </span>
                           <button
                             type="button"
                             style={phoneRemove}
@@ -2508,12 +2618,20 @@ export default function Home() {
                               flex: "0 0 120px",
                               ...(empty ? { borderColor: T.dangerBorder, background: T.dangerBgSoft } : null),
                             }}
-                            inputMode="numeric"
-                            placeholder="금액 (원)"
+                            inputMode="decimal"
+                            placeholder={p.currency === "KRW" ? "금액 (원)" : `금액 (${p.currency})`}
                             value={p.amount}
                             onChange={(e) => setPhoneField(p.key, "amount", e.target.value)}
                           />
+                          {p.currency !== "KRW" && (
+                            <span style={{ alignSelf: "center", fontSize: 13, color: T.textMuted }}>
+                              {p.currency}
+                            </span>
+                          )}
                         </div>
+                        {p.note && (
+                          <div style={{ fontSize: 12, color: T.textMuted, marginTop: 4 }}>{p.note}</div>
+                        )}
                       </div>
                     );
                   })}
@@ -2533,7 +2651,7 @@ export default function Home() {
                     style={phoneAddBtn}
                     onClick={() => phoneInputRef.current?.click()}
                   >
-                    + 통신비 영수증 추가
+                    + 개인카드 통신비 영수증 추가
                   </button>
                 </div>
               }

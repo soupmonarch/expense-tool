@@ -38,12 +38,35 @@ export interface ReceiptInfo {
   time?: string; // 거래일시의 시각 (HH:mm)
   canceled: boolean; // 취소/환불 영수증이면 true
   currency?: string; // 해외 결제 전표의 둘째 금액 줄 통화(USD, CNY …). 국내 전표에는 없다
+  // amount 의 통화. 없으면 원화. 원화가 찍혀 있지 않은 현지 영수증(중국 发票 등)은
+  // 찍힌 통화 그대로(CNY 등, 소수점 포함) 넣고 엑셀에도 그 통화로 들어간다.
+  amountCurrency?: string;
+  // 카드 매출전표가 아닌 영수증(세금계산서·결제앱 캡처·항공권 등). 카드 내역 엑셀에는
+  // 없으므로 엑셀+PDF 방식에서도 항상 행으로 넣는다.
+  nonCard?: boolean;
   hasContent: boolean;
   box?: ReceiptBox; // 그리드형: 이 영수증의 crop 영역(없으면 좌/우 반쪽 전체)
 }
 
+// 카드 영수증이 아닌 서류 중 정해진 규칙으로 엑셀 행을 만드는 것 (AI 가 읽는다)
+//   phone: 휴대폰 요금 명세서 → 원화면 (총액-로밍) 최대 8만원 1행 + 로밍 1행, 외화면 그대로 1행
+//   toll : 하이패스·통행료 영수증 → 모두 더해 1행
+export interface ExtraDoc {
+  kind: "phone" | "toll";
+  page: number; // 0-based 원본(합친 PDF) 페이지
+  merchant: string; // 통신사 이름 (phone)
+  date?: string; // YYYY.MM.DD
+  period?: string; // phone: 이용 월 YYYY.MM
+  currency: string;
+  total: number; // phone: 청구 총액
+  roaming?: number; // phone: 국제로밍 요금
+  items?: { date: string; time: string; amount: number }[]; // toll: 건별 통행료
+  statementTotal?: number; // toll: 페이지에 찍힌 전체 합계 ("총: 25건/87320원")
+}
+
 export interface ParsedReceipts {
   receipts: ReceiptInfo[];
+  extras?: ExtraDoc[];
   pageCount: number;
   error?: string;
   sample?: string; // 진단용: 인식 0건일 때 텍스트 추출 상태를 리포트에 남긴다
@@ -69,20 +92,24 @@ function num(s: string): number {
 
 // 해외 결제 전표는 원화 아래에 "22.00 USD" 처럼 현지 금액이 한 줄 더 찍힌다.
 // 해외 가맹점이 원화로 청구한 경우도 "159,000.00 KRW" 로 찍힌다.
-const CODES = "USD|CNY|RMB|JPY|EUR|HKD|TWD|VND|THB|SGD|GBP|AUD|CAD|PHP|MYR|IDR|INR|AED|CHF|MOP";
-const FOREIGN_AMOUNT = new RegExp(
-  `\\d\\s*(${CODES})(?![A-Z])|(?<![A-Z])(${CODES})\\s*\\d|\\.\\d{2}\\s*(KRW)`,
-);
+// 통화 코드 목록 대신 "숫자 + 영어 대문자 3글자" 모양으로 찾는다 (USD, CNY, QAR, SGD …).
+// 원화는 소수점 금액("159,000.00 KRW", 해외 가맹점이 원화로 청구)일 때만 해외로 본다.
+const NOT_CURRENCY = new Set(["VAT", "KRW"]);
+const CODE_AFTER = /\d\s*([A-Z]{3})(?![A-Za-z])/g;
+const CODE_BEFORE = /(?<![A-Za-z])([A-Z]{3})\s*\d/g;
 
 export function foreignCurrency(text: string): string | undefined {
-  const m = String(text || "").match(FOREIGN_AMOUNT);
-  return m ? m[1] || m[2] || m[3] : undefined;
+  const t = String(text || "");
+  for (const re of [CODE_AFTER, CODE_BEFORE]) {
+    for (const m of t.matchAll(re)) if (!NOT_CURRENCY.has(m[1])) return m[1];
+  }
+  return /\.\d{2}\s*KRW/.test(t) ? "KRW" : undefined;
 }
 
 // ---------------------------------------------------------------------------
 // 라벨형(기존 양식): 공백을 제거해 이어 붙인 한 면의 텍스트에서 필드를 뽑는다.
 // ---------------------------------------------------------------------------
-function extractFields(joined: string): {
+function extractFields(joined: string, lines: string[] = []): {
   approval: string;
   merchant: string;
   amount: number;
@@ -100,10 +127,33 @@ function extractFields(joined: string): {
     /가맹점명(.+?)(대표자명|사업자번호|전화번호|가맹점번호|주소|상기거래|$)/,
   );
   if (mm && mm[1]) merchant = mm[1].trim();
+  // 해외 결제의 긴 가게 이름은 '가맹점명' 글자 위·아래 줄로 나뉘어 찍힌다
+  // (예: "WEIXIN*BANSHAO RONG" / 가맹점명 / "CA"). 두 줄을 합친다.
+  const li = lines.indexOf("가맹점명");
+  if (li >= 0) {
+    const label = /(카드종류|거래일시|카드번호|승인번호|결제방법|거래유형|거래금액|부가세|봉사료|대표자명|사업자번호|전화번호|가맹점번호|주소|상기거래|매출전표)/;
+    const part = (t?: string) => (t && !label.test(t) && !/원$/.test(t) ? t : "");
+    const joinedName = [part(lines[li - 1]), part(lines[li + 1])].filter(Boolean).join(" ");
+    if (joinedName) merchant = joinedName;
+  }
 
   let amount = 0;
+  let negative = false;
   const amt = joined.match(/거래금액(-?[0-9,]+)원/);
-  if (amt) amount = Math.abs(num(amt[1]));
+  if (amt) {
+    amount = Math.abs(num(amt[1]));
+    negative = amt[1].startsWith("-");
+  } else {
+    // 해외 결제 전표는 원화 금액이 '거래금액' 글자 윗줄에, 현지 금액이 아랫줄에 찍힌다
+    // (예: "거래유형신용승인 32,998원 거래금액 145.60CNY 부가세"). 거래유형~부가세 사이의
+    // 첫 "숫자원"이 원화 금액이다.
+    const seg = joined.match(/거래유형(.*?)(부가세|봉사료|가맹점명)/)?.[1] ?? "";
+    const krw = seg.match(/(-?)(\d{1,3}(?:,\d{3})+|\d+)원/);
+    if (krw) {
+      amount = Math.abs(num(krw[2]));
+      negative = krw[1] === "-";
+    }
+  }
 
   // 거래일시: 공백을 제거한 텍스트라 날짜와 시각이 붙어 있다(예: 2026.03.2717:27).
   // 월/일/시는 2자리를 먼저 시도해야 "27"을 "2"로 잘못 끊지 않는다.
@@ -121,7 +171,7 @@ function extractFields(joined: string): {
   }
 
   // 취소/환불 영수증 감지: 거래금액이 음수이거나 취소 관련 거래유형이 보일 때.
-  const negative = /거래금액-[0-9,]+원/.test(joined);
+  // (해외 환불 전표는 거래유형이 '신용승인'이고 금액만 마이너스로 찍힌다)
   const canceled =
     negative ||
     /(신용취소|매입취소|승인취소|취소승인|매출취소|환불)/.test(joined);
@@ -464,7 +514,7 @@ export async function parseReceiptPdf(
 
         const hasContent = /(매출전표|거래일시|승인번호|가맹점)/.test(joined);
         if (!hasContent) continue;
-        const f = extractFields(joined);
+        const f = extractFields(joined, lines.map((l) => l.t));
         receipts.push({
           page: p,
           side,
@@ -507,6 +557,7 @@ export async function parseReceiptPdf(
 export function receiptsToTransactions(receipts: ReceiptInfo[]): Transaction[] {
   return receipts.map((r, i) => {
     const amt = Math.abs(r.amount);
+    const local = r.amountCurrency && r.amountCurrency !== "KRW" ? r.amountCurrency : "";
     return {
       rowIndex: i,
       date: r.date,
@@ -514,9 +565,10 @@ export function receiptsToTransactions(receipts: ReceiptInfo[]): Transaction[] {
       merchant: r.merchant || "",
       amount: amt,
       rawAmount: r.canceled ? -amt : amt,
-      currency: "KRW",
-      // 외화 줄이 있거나 알리페이(중국 출장) 결제면 해외. 양식의 통화는 항상 원화다.
-      isForeign: !!r.currency || alipayShop(r.merchant || "") !== null,
+      // 원화가 찍힌 영수증은 원화, 현지 통화만 찍힌 영수증은 그 통화 그대로.
+      currency: local || "KRW",
+      // 외화 줄이 있거나 알리페이(중국 출장) 결제·현지 통화 영수증이면 해외.
+      isForeign: !!r.currency || !!local || alipayShop(r.merchant || "") !== null,
       canceled: r.canceled,
       approval: r.approval || undefined,
     };

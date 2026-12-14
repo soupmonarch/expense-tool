@@ -7,7 +7,7 @@
 //      같은 파일을 다시 올려도 AI 비용이 다시 들지 않는다
 // AI 호출이 실패한 페이지는 호출한 쪽에서 OCR 로 대신 읽는다.
 
-import type { ReceiptBox, ReceiptInfo } from "./parseReceipts";
+import type { ExtraDoc, ReceiptBox, ReceiptInfo } from "./parseReceipts";
 import { approvalKey } from "./parseReceipts";
 import { renderPageToCanvas, type OcrProgress } from "./ocrReceipts";
 
@@ -18,6 +18,9 @@ const CACHE_KEY = "expense_tool_ai_receipt_cache";
 const CACHE_MAX = 80; // 저장해 둘 페이지 결과 수
 
 interface AiReceipt {
+  card?: boolean;
+  docNo?: string;
+  amountCurrency?: string;
   approval: string;
   merchant: string;
   amount: number;
@@ -28,8 +31,27 @@ interface AiReceipt {
   box: number[] | null;
 }
 
+// 페이지 하나를 읽은 결과 (이 브라우저에 저장해 두는 단위)
+interface AiPage {
+  kind?: string;
+  receipts: AiReceipt[];
+  phone?: {
+    carrier: string;
+    period: string;
+    total: number;
+    roaming: number;
+    currency: string;
+    date: string;
+  } | null;
+  toll?: {
+    items: { date: string; time: string; amount: number }[];
+    statementTotal: number;
+  } | null;
+}
+
 export interface AiReadResult {
   receipts: ReceiptInfo[];
+  extras: ExtraDoc[]; // 통신비·하이패스 페이지
   aiPages: number; // AI 로 실제 호출한 페이지 수
   cachedPages: number; // 저장된 결과를 다시 쓴 페이지 수 (비용 0)
   inputTokens: number;
@@ -45,7 +67,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
     .join("");
 }
 
-type CacheMap = Record<string, { at: number; receipts: AiReceipt[] }>;
+type CacheMap = Record<string, { at: number } & AiPage>;
 
 function readCache(): CacheMap {
   try {
@@ -121,6 +143,7 @@ export async function aiReceiptPages(
 ): Promise<AiReadResult> {
   const result: AiReadResult = {
     receipts: [],
+    extras: [],
     aiPages: 0,
     cachedPages: 0,
     inputTokens: 0,
@@ -136,15 +159,16 @@ export async function aiReceiptPages(
   const errors: string[] = [];
   let done = 0;
 
-  const perPage = new Map<number, { receipts: AiReceipt[]; w: number; h: number }>();
+  const perPage = new Map<number, { data: AiPage; w: number; h: number }>();
 
   async function readPage(p: number) {
     const page = await doc.getPage(p + 1);
     const base = page.getViewport({ scale: 1 });
     // 읽는 항목이 바뀌면 끝의 번호를 올려, 예전에 저장한 결과는 다시 쓰지 않는다.
-    const key = `${fileHash}:${p}:2`;
-    let receipts: AiReceipt[] | null = cache[key]?.receipts ?? null;
-    if (receipts) {
+    // :3 = 페이지 종류(통신비·하이패스)와 현지 통화 영수증까지 읽는 버전
+    const key = `${fileHash}:${p}:3`;
+    let pageData: AiPage | null = cache[key] ?? null;
+    if (pageData) {
       result.cachedPages++;
     } else {
       const canvas = await renderPageToCanvas(page, AI_RENDER_SCALE);
@@ -156,13 +180,18 @@ export async function aiReceiptPages(
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || `AI 인식 실패 (${res.status})`);
-      receipts = (data.receipts || []) as AiReceipt[];
+      pageData = {
+        kind: data.kind,
+        receipts: (data.receipts || []) as AiReceipt[],
+        phone: data.phone ?? null,
+        toll: data.toll ?? null,
+      };
       result.aiPages++;
       result.inputTokens += data.usage?.input || 0;
       result.outputTokens += data.usage?.output || 0;
-      cache[key] = { at: Date.now(), receipts };
+      cache[key] = { at: Date.now(), ...pageData };
     }
-    perPage.set(p, { receipts, w: base.width, h: base.height });
+    perPage.set(p, { data: pageData, w: base.width, h: base.height });
     page.cleanup?.();
   }
 
@@ -191,21 +220,54 @@ export async function aiReceiptPages(
   writeCache(cache);
 
   for (const p of [...perPage.keys()].sort((a, b) => a - b)) {
-    const { receipts, w, h } = perPage.get(p)!;
+    const { data, w, h } = perPage.get(p)!;
+    if (data.kind === "phone" && data.phone && data.phone.total > 0) {
+      result.extras.push({
+        kind: "phone",
+        page: p,
+        merchant: data.phone.carrier || "",
+        date: normDate(data.phone.date),
+        period: data.phone.period || undefined,
+        currency: data.phone.currency || "KRW",
+        total: data.phone.total,
+        roaming: data.phone.roaming || 0,
+      });
+      continue;
+    }
+    if (data.kind === "toll" && data.toll) {
+      result.extras.push({
+        kind: "toll",
+        page: p,
+        merchant: "Hi-pass",
+        currency: "KRW",
+        total: data.toll.items.reduce((s, x) => s + x.amount, 0),
+        items: data.toll.items,
+        statementTotal: data.toll.statementTotal || 0,
+        date: data.toll.items.map((x) => normDate(x.date) || "").sort().pop() || undefined,
+      });
+      continue;
+    }
+    if (data.kind === "none") continue;
+    const receipts = data.receipts || [];
     receipts.forEach((r, i) => {
       const placed = toPlacement(r, receipts.length, w, h);
       // 영역을 모르고 여러 장이면 순서대로 좌/우를 번갈아 배정한다.
       const side = !r.box && receipts.length > 1 ? (i % 2 === 0 ? "L" : "R") : placed.side;
+      const nonCard = r.card === false;
+      const amountCurrency = r.amountCurrency && r.amountCurrency !== "KRW" ? r.amountCurrency : "";
       result.receipts.push({
         page: p,
         side,
-        approval: approvalKey(r.approval),
+        // 카드가 아닌 서류는 승인번호 대신 서류 번호(发票号码·주문번호)로 같은 서류(중복)를 알아본다
+        approval: approvalKey(nonCard ? r.docNo || r.approval : r.approval),
         merchant: r.merchant || "",
         amount: Math.abs(Number(r.amount) || 0),
         date: normDate(r.date),
         time: normTime(r.time),
         canceled: !!r.canceled,
         ...(r.currency ? { currency: r.currency } : {}),
+        ...(amountCurrency ? { amountCurrency } : {}),
+        ...(nonCard ? { nonCard: true } : {}),
         hasContent: true,
         ...(placed.box ? { box: placed.box } : {}),
       });
