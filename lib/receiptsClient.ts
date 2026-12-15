@@ -7,7 +7,8 @@
 //  - 영수증 PDF 생성(자르기/정렬): 브라우저에서 pdf-lib 으로 직접 수행하고,
 //    서버가 만든 엑셀 ZIP 에 결과 PDF를 합친다. 원본 PDF는 서버로 전송되지 않는다.
 
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { excelRowOf, extendAndTag } from "./pageTag";
 import JSZip from "jszip";
 import type { ExtraDoc, ParsedReceipts, ReceiptInfo } from "./parseReceipts";
 import {
@@ -358,7 +359,7 @@ export function receiptStats(
 // PDF는 모든 페이지를, 사진(JPG/PNG)은 A4 한 장에 맞춰 넣는다.
 export async function appendExtraReceipts(
   zipBlob: Blob,
-  files: File[],
+  files: { file: File; nos: number[] }[], // nos: 이 서류가 증빙인 엑셀 순번
   reportLine: string,
   target: "Expense_Receipts.pdf" | "Travel_Receipts.pdf" = "Expense_Receipts.pdf",
 ): Promise<Blob> {
@@ -367,7 +368,11 @@ export async function appendExtraReceipts(
   const out = existing
     ? await PDFDocument.load(await existing.async("uint8array"))
     : await PDFDocument.create();
-  for (const f of files) {
+  const bold = await out.embedFont(StandardFonts.HelveticaBold);
+  const font = await out.embedFont(StandardFonts.Helvetica);
+  const group = target === "Travel_Receipts.pdf" ? "Travel" : "Other";
+  for (const { file: f, nos } of files) {
+    const first = out.getPageCount();
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
       const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -376,6 +381,9 @@ export async function appendExtraReceipts(
     } else {
       await addImagePage(out, f);
     }
+    const total = out.getPageCount() - first;
+    for (let i = 0; i < total; i++)
+      extendAndTag(out.getPage(first + i), bold, font, { group, nos, part: i + 1, total });
   }
   zip.file(target, await out.save());
   const rep = zip.file("영수증_리포트.txt");
@@ -450,6 +458,11 @@ export async function attachReceiptsToZip(
         summary.travel.missingRows +
         "건",
     );
+    // PDF 에서 번호가 건너뛰는 이유를 알 수 있게, 영수증 없는 줄의 번호를 적는다
+    for (const [name, plan] of [["Other", summary.expense], ["Travel", summary.travel]] as const) {
+      const nos = plan.rowMatched.flatMap((ok, i) => (ok ? [] : [`${name} ${i + 1}(엑셀 ${excelRowOf(i + 1)}행)`]));
+      if (nos.length > 0) reportLines.push(`영수증 없는 줄: ${nos.join(", ")}`);
+    }
     if (parsed.error) reportLines.push("", "⚠️ " + parsed.error);
     if (summary.leftover.length > 0) {
       reportLines.push("");

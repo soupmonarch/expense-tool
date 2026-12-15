@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.24.0",
+    date: "2026-12-15",
+    changes: [
+      "영수증 PDF 맨 위에 엑셀 몇 번째 줄의 증빙인지 번호를 찍어요 (예: Travel 3 · Excel row 7, Expense 쪽은 Other 3)",
+      "한 결제에 서류가 여러 장이면 같은 번호에 'Page 2 of 7'처럼 몇 장 중 몇 번째인지도 찍어요",
+      "영수증이 없는 줄의 번호를 영수증_리포트.txt 에 적어 줘요",
+    ],
+  },
+  {
     version: "2.23.1",
     date: "2026-12-14",
     changes: [

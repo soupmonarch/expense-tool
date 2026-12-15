@@ -7,7 +7,8 @@
 //  - 전액상쇄(순액 0) : 엑셀·PDF 모두에서 제외 (이미 reconcile 단계에서 빠짐)
 //  - 매칭 안 되는 영수증 : PDF에서 제외, 리포트로만 알림
 
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { drawTag, TAG_HEIGHT, type PageTag, type TagGroup } from "./pageTag";
 import { normalizeMerchant } from "./normalize";
 import {
   approvalKey,
@@ -34,6 +35,7 @@ export interface Half {
 export interface MatchPlan {
   // 각 원소 = 한 출력 페이지에 들어갈 반쪽 면 목록(1개=단일, 2개=구매+취소)
   pages: Half[][];
+  tags: PageTag[]; // pages 와 같은 순서: 각 페이지가 엑셀 몇 번째 줄의 증빙인지
   matchedRows: number; // 영수증을 찾은 행 수
   missingRows: number; // 영수증을 못 찾은 행 수
   rowMatched: boolean[]; // 입력 행 순서대로 구매 영수증을 찾았는지 (화면 표시용)
@@ -125,8 +127,9 @@ export function matchReceipts(
     });
   }
 
-  function planFor(rows: RowMeta[], offset: number): MatchPlan {
+  function planFor(rows: RowMeta[], offset: number, group: TagGroup): MatchPlan {
     const pages: Half[][] = [];
+    const tags: PageTag[] = [];
     const rowMatched: boolean[] = [];
     const rowByName: boolean[] = [];
     const rowHalves: (Half[] | null)[] = [];
@@ -134,6 +137,7 @@ export function matchReceipts(
     let missing = 0;
     rows.forEach((meta, i) => {
       const halves: Half[] = [];
+      const before = pages.length;
       const pIdx = purchase[offset + i];
       rowMatched.push(pIdx >= 0);
       rowByName.push(byName[offset + i]);
@@ -166,14 +170,16 @@ export function matchReceipts(
         });
       }
       for (const h of extra) pages.push([h]);
+      const total = pages.length - before;
+      for (let part = 1; part <= total; part++) tags.push({ group, nos: [i + 1], part, total });
       const all = [...halves, ...extra];
       rowHalves.push(all.length > 0 ? all : null);
     });
-    return { pages, matchedRows: matched, missingRows: missing, rowMatched, rowByName, rowHalves };
+    return { pages, tags, matchedRows: matched, missingRows: missing, rowMatched, rowByName, rowHalves };
   }
 
-  const expense = planFor(expenseRows, 0);
-  const travel = planFor(travelRows, expenseRows.length);
+  const expense = planFor(expenseRows, 0, "Other");
+  const travel = planFor(travelRows, expenseRows.length, "Travel");
   // 묶인 서류는 대표 서류가 행과 짝지어졌으면 붙었고, 아니면 대표와 함께 남는다
   const placed = new Set<string>();
   all.forEach((_, row) => {
@@ -211,7 +217,10 @@ export async function renderReceiptPdf(
   const MARGIN = 24;
   const GAP = 16;
 
-  for (const group of plan.pages) {
+  const bold = await out.embedFont(StandardFonts.HelveticaBold);
+  const font = await out.embedFont(StandardFonts.Helvetica);
+
+  for (const [pageIdx, group] of plan.pages.entries()) {
     const embeds = [];
     for (const half of group) {
       const srcPage = src.getPage(half.page);
@@ -228,7 +237,9 @@ export async function renderReceiptPdf(
 
     const np = out.addPage([A4_W, A4_H]);
     const availW = A4_W - MARGIN * 2;
-    const availH = A4_H - MARGIN * 2;
+    // 맨 위 번호 칸(TAG_HEIGHT)을 비우고 그 아래에 영수증을 놓는다
+    const availH = A4_H - MARGIN - TAG_HEIGHT - 6;
+    drawTag(np, bold, font, plan.tags[pageIdx]);
 
     if (embeds.length === 1) {
       // 단일 영수증: A4 한 페이지에 비율 유지로 최대한 크게 중앙 배치.
@@ -238,7 +249,7 @@ export async function renderReceiptPdf(
       const h = e.height * scale;
       np.drawPage(e, {
         x: (A4_W - w) / 2,
-        y: (A4_H - h) / 2,
+        y: MARGIN + (availH - h) / 2,
         width: w,
         height: h,
       });
@@ -253,7 +264,7 @@ export async function renderReceiptPdf(
         placed.reduce((a, p) => a + p.w, 0) + GAP * (placed.length - 1);
       let x = (A4_W - totalW) / 2;
       for (const p of placed) {
-        const y = (A4_H - p.h) / 2;
+        const y = MARGIN + (availH - p.h) / 2;
         np.drawPage(p.e, { x, y, width: p.w, height: p.h });
         x += p.w + GAP;
       }

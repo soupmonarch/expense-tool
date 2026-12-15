@@ -336,7 +336,8 @@ export default function GuidePage() {
             <ZipFile badge="TXT" color="#5f6873" name="영수증_리포트.txt" desc="짝짓기 결과·빠진 영수증" />
           </div>
           <Tip>
-            엑셀의 줄 순서와 영수증 PDF의 페이지 순서가 같아요. 제출 전에 두 양식을 한 번씩 열어 확인해 주세요.
+            엑셀의 줄 순서와 영수증 PDF의 페이지 순서가 같아요. PDF 맨 위에는 <b>Travel 3 · Excel row 7</b>처럼 몇 번째
+            줄의 증빙인지 찍혀 있고, 한 결제에 서류가 여러 장이면 <b>Page 2 of 7</b>처럼 몇 장 중 몇 번째인지도 나와요. (Expense 쪽은 <b>Other 3</b>) 제출 전에 두 양식을 한 번씩 열어 확인해 주세요.
           </Tip>
           <p style={p}>
             검토 창을 닫았다면 첫 화면에 요약이 남아 있어요. <b>검토하기</b>를 누르면 다시 열 수 있어요.

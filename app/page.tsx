@@ -1269,7 +1269,17 @@ export default function Home() {
         // 엑셀 행 순서와 같게: Expense 쪽(통신비)과 Travel 쪽(하이패스)을 각 PDF 맨 뒤에
         for (const travel of [false, true]) {
           const list = phoneReady.filter((p) => isTravelCategory(p.category) === travel);
-          const files = list.map((p) => p.file).filter((f): f is File => !!f);
+          // 엑셀 순번: 카드 결제 행들 다음부터 차례로
+          const base = payload.filter((p) => isTravelCategory(p.category) === travel).length;
+          // 로밍 행은 따로 서류가 없고 같은 요금 명세서가 증빙이므로 번호를 함께 찍는다
+          const billOf = (p: PhoneItem) => (p.description || "").split(" - ").slice(1).join(" - ");
+          const files = list.flatMap((p, i) => {
+            if (!p.file) return [];
+            const shared = list.flatMap((q, j) =>
+              p.auto && q.auto && !q.file && billOf(q) && billOf(q) === billOf(p) ? [base + j + 1] : [],
+            );
+            return [{ file: p.file, nos: [base + i + 1, ...shared] }];
+          });
           if (files.length === 0) continue;
           blob = await appendExtraReceipts(
             blob,
