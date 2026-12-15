@@ -18,9 +18,19 @@ export interface Place {
   y?: number; // 위도
 }
 
+// 카카오가 찾아 준 자동차 경로 하나
+export interface RouteOption {
+  meters: number;
+  seconds: number; // 찾아본 시각의 교통 상황 기준
+  toll: number; // 통행료(원)
+  path: number[]; // 경로 좌표 [x, y, x, y, …]
+}
+
 export interface Leg {
   meters: number | null; // 지도에서 계산했거나 직접 적은 거리(m)
-  path?: number[]; // 경로 좌표 [x, y, x, y, …] (지도에 선을 그릴 때만)
+  routes?: RouteOption[]; // 추천 경로가 맨 앞
+  pick?: number; // 고른 경로 (routes 의 순번)
+  at?: string; // 경로를 찾은 때 "2026-12-15 13:40"
   image?: string; // 지도 캡처 (data URL)
   fromApi?: boolean; // 카카오맵 오픈 API 지도를 캡처한 것 (출처 표기용)
 }

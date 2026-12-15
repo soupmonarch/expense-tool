@@ -5,10 +5,23 @@ export const dynamic = "force-dynamic";
 
 // Car Allowance 지도 (카카오). REST 키를 브라우저에 보이지 않으려고 서버가 대신 부른다.
 //   GET ?q=회사이름                    → {places: [{name, address, x, y}]}
-//   GET ?from=x,y&to=x,y              → {meters, path: [x, y, x, y, …]}
+//   GET ?from=x,y&to=x,y              → {routes: [{meters, seconds, toll, path: [x, y, …]}], at} (추천 경로가 맨 앞)
 // 검색어와 좌표는 저장하지 않는다.
 
 const XY = /^\d{2,3}(\.\d+)?,\d{2}(\.\d+)?$/;
+
+const kstNow = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+
+// 화면에 선을 그릴 만큼만 솎아 낸다 (최대 약 1,000점, 끝점은 유지)
+function pathOf(route: any): number[] {
+  const all: number[] = [];
+  for (const s of route.sections || []) for (const r of s.roads || []) for (const v of r.vertexes || []) all.push(v);
+  const n = all.length / 2;
+  const step = Math.max(1, Math.ceil(n / 1000));
+  const path: number[] = [];
+  for (let i = 0; i < n; i++) if (i % step === 0 || i === n - 1) path.push(all[i * 2], all[i * 2 + 1]);
+  return path;
+}
 
 async function kakao(url: string) {
   const key = process.env.KAKAO_REST_API_KEY?.trim();
@@ -53,23 +66,33 @@ export async function GET(req: NextRequest) {
     const to = p.get("to") || "";
     if (!XY.test(from) || !XY.test(to))
       return NextResponse.json({ error: "장소를 먼저 골라 주세요." }, { status: 400 });
-    const data = await kakao(
-      `https://apis-navi.kakaomobility.com/v1/directions?priority=RECOMMEND&origin=${from}&destination=${to}`,
-    );
-    const route = data.routes?.[0];
-    if (!route || route.result_code !== 0) {
-      // 출발지와 도착지가 5m 안이면 104
-      if (route?.result_code === 104) return NextResponse.json({ meters: 0, path: [] });
-      return NextResponse.json({ error: "자동차 길을 찾지 못했어요. 거리를 직접 적어 주세요." }, { status: 404 });
+    const find = async (extra: string): Promise<any[]> =>
+      (await kakao(`https://apis-navi.kakaomobility.com/v1/directions?origin=${from}&destination=${to}&${extra}`)).routes || [];
+    let found = await find("priority=RECOMMEND&alternatives=true");
+    // 출발지와 도착지가 5m 안이면 104
+    if (found[0]?.result_code === 104) return NextResponse.json({ routes: [], at: kstNow() });
+    if (found.filter((r) => r.result_code === 0).length === 1) {
+      // 대안을 주지 않으면 최단 시간·최단 거리로 한 번씩 더 찾는다 (실패해도 추천 경로는 쓴다)
+      const more = await Promise.allSettled([find("priority=TIME"), find("priority=DISTANCE")]);
+      found = [...found, ...more.flatMap((m) => (m.status === "fulfilled" ? m.value : []))];
     }
-    const all: number[] = [];
-    for (const s of route.sections || []) for (const r of s.roads || []) all.push(...(r.vertexes || []));
-    // 화면에 선을 그릴 만큼만 솎아 낸다 (최대 약 1,500점, 끝점은 유지)
-    const n = all.length / 2;
-    const step = Math.max(1, Math.ceil(n / 1500));
-    const path: number[] = [];
-    for (let i = 0; i < n; i++) if (i % step === 0 || i === n - 1) path.push(all[i * 2], all[i * 2 + 1]);
-    return NextResponse.json({ meters: Number(route.summary?.distance) || 0, path });
+    const seen = new Set<string>();
+    const routes = found
+      .filter((r) => r.result_code === 0)
+      .map((r) => ({
+        meters: Number(r.summary?.distance) || 0,
+        seconds: Number(r.summary?.duration) || 0,
+        toll: Number(r.summary?.fare?.toll) || 0,
+        path: pathOf(r),
+      }))
+      .filter((r) => {
+        const k = `${r.meters}|${r.toll}`; // 같은 길은 한 번만
+        return seen.has(k) ? false : !!seen.add(k);
+      })
+      .slice(0, 3);
+    if (routes.length === 0)
+      return NextResponse.json({ error: "자동차 길을 찾지 못했어요. 거리를 직접 적어 주세요." }, { status: 404 });
+    return NextResponse.json({ routes, at: kstNow() });
   } catch (e: any) {
     return NextResponse.json({ error: e?.status ? e.message : "지도 서비스에 연결하지 못했어요." }, { status: e?.status || 502 });
   }

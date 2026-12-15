@@ -101,8 +101,6 @@ function table(wb: ExcelJS.Workbook, trips: CarTrip[], name: { first: string; la
 async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
   const ws = wb.addWorksheet("Travel allowance");
   const ROW_PX = 20; // 기본 행 높이 15pt
-  const IMG_W = 430;
-  const STEP = 7; // 그림 한 장이 차지하는 열 수 (7 × 64 = 448px)
   for (let c = 1; c <= 40; c++) ws.getColumn(c).width = 8.43;
   let row = 1;
   const text = (col: number, v: string, o: { bold?: boolean; size?: number; gray?: boolean } = {}) => {
@@ -110,10 +108,12 @@ async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
     c.value = v;
     c.font = { name: FONT, size: o.size ?? 10, bold: o.bold, ...(o.gray ? { color: { argb: "FF777777" } } : {}) };
   };
-  // 그림 여러 장을 가로로 3장씩 놓는다. 각 그림 위에 제목, 아래에 출처.
-  async function images(list: { src?: string; title: string; note?: string }[]) {
-    for (let i = 0; i < list.length; i += 3) {
-      const group = list.slice(i, i + 3);
+  // 그림 여러 장을 가로로 per 장씩 놓는다. 각 그림 위에 제목, 아래에 출처.
+  async function images(list: { src?: string; title: string; note?: string }[], per = 3) {
+    const STEP = per === 2 ? 11 : 7; // 그림 한 장이 차지하는 열 수 (한 열 64px)
+    const IMG_W = STEP * 64 - 18;
+    for (let i = 0; i < list.length; i += per) {
+      const group = list.slice(i, i + per);
       let h = 0;
       const sizes = await Promise.all(group.map((g) => (g.src ? imageSize(g.src) : null)));
       group.forEach((g, k) => text(1 + k * STEP, g.title, { bold: true }));
@@ -152,6 +152,7 @@ async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
         title: legLabel(i, t.places[i].name, t.places[i + 1].name, l),
         note: l.image && l.fromApi ? "출처: 카카오맵 오픈 API" : undefined,
       })),
+      2, // 경로 목록의 글자가 읽히도록 크게
     );
     if (t.price) {
       text(1, `Gasoline price (national average, ${t.start}): ${t.price.toLocaleString("en-US")} KRW/L`, { bold: true });

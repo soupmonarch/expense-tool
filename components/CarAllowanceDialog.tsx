@@ -213,8 +213,14 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
       update((x) => ({
         ...x,
         legs: x.legs.map((l, i) =>
-          l.meters === null && samePlace(x.places[i], a) && samePlace(x.places[i + 1], b)
-            ? { meters: r.meters, path: r.path }
+          !l.routes && samePlace(x.places[i], a) && samePlace(x.places[i + 1], b)
+            ? {
+                ...l, // 이미 적은 거리와 그림은 그대로 둔다
+                meters: l.meters ?? r.routes[0]?.meters ?? 0,
+                routes: r.routes,
+                pick: Math.max(0, r.routes.findIndex((o: { meters: number }) => o.meters === l.meters)),
+                at: r.at,
+              }
             : l,
         ),
       }));
@@ -222,6 +228,12 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
       setErr((e as Error).message);
     }
   }
+
+  // 전에 적어 둔 출장을 열면 빠진 경로 목록을 채운다
+  useEffect(() => {
+    t.legs.forEach((l, i) => !l.routes && measure(t.places[i], t.places[i + 1]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 장소가 바뀌면 그 앞뒤 구간만 다시 계산한다 (나머지 구간의 거리·지도는 남긴다)
   function changePlaces(places: Place[]) {
@@ -231,7 +243,7 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
     });
     set({ places, legs });
     setShown(null);
-    legs.forEach((l, i) => l.meters === null && measure(places[i], places[i + 1]));
+    legs.forEach((l, i) => !l.routes && measure(places[i], places[i + 1]));
   }
   const setPlace = (i: number, p: Place) => {
     const next = t.places.map((x, j) => (j === i ? p : x));
@@ -255,10 +267,17 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
 
   const routeOf = (i: number): MapRoute | null => {
     const l = t.legs[i];
-    return l?.path && hasXY(t.places[i]) && hasXY(t.places[i + 1])
-      ? { from: t.places[i], to: t.places[i + 1], path: l.path }
+    return l?.routes && hasXY(t.places[i]) && hasXY(t.places[i + 1])
+      ? { from: t.places[i], to: t.places[i + 1], routes: l.routes, pick: l.pick ?? 0, at: l.at }
       : null;
   };
+  // 다른 경로를 고르면 거리도 바뀐다. 전에 찍은 지도는 맞지 않으므로 지운다 (직접 붙인 그림은 둔다)
+  const pickRoute = (i: number, pick: number) =>
+    setLeg(i, (l) =>
+      l.routes?.[pick] && pick !== l.pick
+        ? { ...l, pick, meters: l.routes[pick].meters, ...(l.fromApi ? { image: undefined, fromApi: false } : {}) }
+        : l,
+    );
   const drawable = t.legs.map((_, i) => i).filter((i) => routeOf(i));
   const current = shown !== null && routeOf(shown) ? shown : (drawable[0] ?? null);
 
@@ -409,7 +428,8 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
 
       {current !== null && (
         <Field label={`3. 지도 — ${t.places[current].name} → ${t.places[current + 1].name}`}>
-          <KakaoMap ref={map} route={routeOf(current)} />
+          <KakaoMap ref={map} route={routeOf(current)} onPick={(n) => busy === null && pickRoute(current, n)} />
+          <div style={S.hint}>실제로 다닌 경로를 누르면 그 거리로 계산해요. 시간은 지금 교통 상황 기준이에요.</div>
           {MAP_KEY && (
             <div style={{ marginTop: 8 }}>
               {canCapture() ? (

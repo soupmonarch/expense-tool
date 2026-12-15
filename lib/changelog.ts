@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.26.0",
+    date: "2026-12-15",
+    changes: [
+      "자차 출장 지도에 추천 경로를 최대 3개까지 시간·거리·통행료와 함께 보여 주고, 캡처에도 그대로 들어가요",
+      "실제로 다닌 경로를 누르면 그 거리로 유류비를 계산해요",
+      "Car_Allowance.xlsx의 지도를 더 크게 넣어요",
+    ],
+  },
+  {
     version: "2.25.0",
     date: "2026-12-15",
     changes: [
