@@ -46,6 +46,9 @@ import {
 import CategoryPicker from "@/components/CategoryPicker";
 import InfoTip from "@/components/InfoTip";
 import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
+import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
+import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
+import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
 import { allowanceRow, daysLabel, tripDays, type Trip } from "@/lib/travelAllowance";
 import Logo from "@/components/Logo";
 import { getDeviceId } from "@/lib/clientId";
@@ -318,6 +321,38 @@ export default function Home() {
         description: allowance.description,
       }]
     : [];
+  // Car Allowance: 자차 출장 → Travel 엑셀 맨 아래 유류비 한 행 + Car_Allowance.xlsx
+  const [carTrips, setCarTrips] = useState<CarTrip[]>([]);
+  const [carOpen, setCarOpen] = useState(false);
+  const [carDraft, setCarDraft] = useState<CarTrip[]>([]); // 지난번에 적던 출장 (누를 때만 불러온다)
+  const [carName, setCarNameState] = useState<EnglishName>({ first: "", last: "" });
+  const setCarName = (n: EnglishName) => {
+    setCarNameState(n);
+    try {
+      localStorage.setItem("expense_tool_english_name", JSON.stringify(n));
+    } catch {
+      /* ignore */
+    }
+  };
+  useEffect(() => {
+    loadCarDraft().then(setCarDraft);
+    try {
+      const n = JSON.parse(localStorage.getItem("expense_tool_english_name") || "null");
+      if (n && typeof n.first === "string" && typeof n.last === "string") setCarNameState(n);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const carTouched = useRef(false);
+  useEffect(() => {
+    if (carTrips.length > 0) carTouched.current = true;
+    if (!carTouched.current) return; // 처음 열었을 때 지난 기록을 빈 목록으로 덮지 않게
+    const timer = setTimeout(() => saveCarDraft(carTrips), 600);
+    return () => clearTimeout(timer);
+  }, [carTrips]);
+  const carReady = carTrips.filter((t) => missingOf(t).length === 0);
+  const fuel = fuelRow(carTrips);
+  const extraTravelRows: Payload[] = fuel ? [...allowanceRows, fuel] : allowanceRows;
   // 엑셀에 넣을 통신비 행: 금액을 적은 것만. Expense 맨 아래에 붙는다.
   const itemAmount = (p: PhoneItem) => Number(p.amount.replace(/[^0-9.]/g, "")) || 0;
   const phoneReady = phoneItems.filter((p) => itemAmount(p) > 0);
@@ -1239,7 +1274,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         // 실험실 통신비 행과 출장 일비 행은 맨 뒤에 붙여 각 엑셀 맨 아래로 간다(영수증 매칭에는 넣지 않음).
         body: JSON.stringify({
-          rows: [...payload, ...phoneRows, ...allowanceRows],
+          rows: [...payload, ...phoneRows, ...extraTravelRows],
           empNo: emp,
           batchId,
           receipt,
@@ -1288,6 +1323,16 @@ export default function Home() {
             travel ? "Travel_Receipts.pdf" : "Expense_Receipts.pdf",
           );
         }
+      }
+      if (fuel) {
+        setProgress("Car Allowance 엑셀 만드는 중…");
+        const [{ buildCarAllowance }, { default: JSZip }] = await Promise.all([
+          import("@/lib/carAllowanceExcel"),
+          import("jszip"),
+        ]);
+        const zip = await JSZip.loadAsync(blob);
+        zip.file("Car_Allowance.xlsx", await buildCarAllowance(carReady, carName));
+        blob = await zip.generateAsync({ type: "blob" });
       }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1347,7 +1392,7 @@ export default function Home() {
 
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
   const cannotDownload =
-    downloading || receiptLoading || calTranslating || descBusy !== null || finalPayload.length + phoneRows.length + allowanceRows.length === 0;
+    downloading || receiptLoading || calTranslating || descBusy !== null || finalPayload.length + phoneRows.length + extraTravelRows.length === 0;
 
   // 일정을 불러오면 한글·중국어 제목·장소는 자동으로 영어로 바꾼다 (같은 글은 한 번만 요청).
   const calNeed = calEvents && finalOpen ? calForeignTexts(finalPayload) : [];
@@ -2239,7 +2284,7 @@ export default function Home() {
                   </div>
                 )}
                 <div>
-                  💳 합계 <b>{sumLabel([...finalPayload, ...phoneRows, ...allowanceRows])}</b>
+                  💳 합계 <b>{sumLabel([...finalPayload, ...phoneRows, ...extraTravelRows])}</b>
                   {finalExcluded > 0
                     ? ` · 취소·환불로 제외 ${fmt(finalExcluded)}건`
                     : ""}
@@ -2730,6 +2775,48 @@ export default function Home() {
                   {allowance ? "출장 날짜 수정" : "+ 출장 날짜 등록"}
                 </button>
               </div>
+              <div style={phoneBox}>
+                <div style={phoneHead}>
+                  <span>🚗 자차 출장 (Car Allowance)</span>
+                  <InfoTip label="Car Allowance 설명">
+                    내 차로 다녀온 출장의 거리 × 단가를 계산해 Travel 엑셀 맨 아래에 유류비(KR-Fuel charge) 한 줄로
+                    넣고, 지도·승인 메일 증빙이 담긴 Car_Allowance.xlsx를 따로 만들어요. 단가는 출발일 전국 평균
+                    휘발유 가격으로 정해져요.
+                  </InfoTip>
+                </div>
+                <div style={calBody} />
+                {carTrips.length > 0 && (
+                  <div style={phoneItem}>
+                    <div style={{ fontSize: 13.5, color: T.text }}>
+                      출장 {fmt(carReady.length)}건 · 유류비 <b>{fmt(fuel?.amount || 0)}원</b>
+                    </div>
+                    {carReady.length < carTrips.length && (
+                      <div style={{ fontSize: 12.5, color: T.danger, marginTop: 2 }}>
+                        덜 적은 출장 {fmt(carTrips.length - carReady.length)}건은 엑셀에서 빠져요.
+                      </div>
+                    )}
+                    {fuel && !(carName.first.trim() && carName.last.trim()) && (
+                      <div style={{ fontSize: 12.5, color: T.danger, marginTop: 2 }}>영문 이름이 비어 있어요.</div>
+                    )}
+                  </div>
+                )}
+                {carTrips.length === 0 && carDraft.length > 0 && (
+                  <button
+                    type="button"
+                    style={{ ...phoneAddBtn, marginBottom: 8 }}
+                    onClick={() => {
+                      setCarTrips(carDraft);
+                      setCarDraft([]);
+                      setCarOpen(true);
+                    }}
+                  >
+                    지난번에 적던 출장 {fmt(carDraft.length)}건 불러오기
+                  </button>
+                )}
+                <button type="button" style={phoneAddBtn} onClick={() => setCarOpen(true)}>
+                  {carTrips.length > 0 ? "출장 수정" : "+ 자차 출장 등록"}
+                </button>
+              </div>
               {
                 <div style={phoneBox}>
                   <div style={phoneHead}>
@@ -2878,6 +2965,16 @@ export default function Home() {
             setTripOpen(false);
           }}
           onClose={() => setTripOpen(false)}
+        />
+      )}
+
+      {carOpen && (
+        <CarAllowanceDialog
+          trips={carTrips}
+          setTrips={setCarTrips}
+          name={carName}
+          setName={setCarName}
+          onClose={() => setCarOpen(false)}
         />
       )}
 

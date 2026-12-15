@@ -50,6 +50,7 @@ interface IncomingRow {
   cancel?: { amount: number };
   source?: string; // 분류 방식 (learned / mcc / rule / ai / gateway / none ...)
   description?: string; // 엑셀 Description (영어)
+  group?: "travel"; // 분류표와 상관없이 Travel 엑셀에 넣는다 (Car Allowance 유류비)
 }
 
 // 분류 방식을 통계용 4가지로 묶는다.
@@ -251,7 +252,7 @@ export async function POST(req: NextRequest) {
       if (
         r.category &&
         valid.has(r.category) &&
-        groupOf(r.category as Category) === "travel"
+        (r.group === "travel" || groupOf(r.category as Category) === "travel")
       ) {
         travelRows.push(form);
         travelMeta.push(meta);

@@ -344,3 +344,28 @@ export async function getHistory(limit = 200): Promise<HistoryEntry[]> {
   }
   return historyMemory.slice(0, n);
 }
+
+// ---- 전국 평균 휘발유 가격 (Car Allowance) ----
+const FUEL_HASH = "expense_fuel_gasoline"; // { "2026-12-15": 1839.95 }
+const fuelMemory = new Map<string, number>();
+
+export async function getFuelPrice(date: string): Promise<number | null> {
+  if (kvEnabled()) {
+    try {
+      return Number(await kv.hget(FUEL_HASH, date)) || null;
+    } catch (e) {
+      console.error("KV fuel read failed:", e);
+    }
+  }
+  return fuelMemory.get(date) ?? null;
+}
+
+export async function saveFuelPrice(date: string, price: number): Promise<void> {
+  fuelMemory.set(date, price);
+  if (!kvEnabled()) return;
+  try {
+    await kv.hset(FUEL_HASH, { [date]: price });
+  } catch (e) {
+    console.error("KV fuel save failed:", e);
+  }
+}

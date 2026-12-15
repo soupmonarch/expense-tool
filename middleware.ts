@@ -24,7 +24,8 @@ export async function middleware(req: NextRequest) {
   if (
     pathname === "/login" ||
     pathname === "/api/login" ||
-    pathname === "/api/logout"
+    pathname === "/api/logout" ||
+    pathname === "/api/cron/fuel-price" // Vercel Cron 은 쿠키가 없다 (공개 유가만 저장)
   ) {
     return NextResponse.next();
   }

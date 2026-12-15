@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "2.25.0",
+    date: "2026-12-15",
+    changes: [
+      "자차 출장(Car Allowance)을 등록할 수 있어요: 유류비는 Travel 엑셀에 한 줄로, 증빙은 Car_Allowance.xlsx로 만들어요",
+      "다녀온 곳을 찾아 고르면 구간별 자동차 거리를 계산해요 (1km 미만은 버림, 직접 고칠 수 있어요)",
+      "출발일의 전국 평균 휘발유 가격(오피넷)으로 km당 단가를 자동으로 정해요",
+      "지도는 버튼 한 번으로, 승인 메일은 Ctrl+V로 엑셀에 넣어요",
+    ],
+  },
+  {
     version: "2.24.0",
     date: "2026-12-15",
     changes: [

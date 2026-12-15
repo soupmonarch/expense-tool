@@ -312,6 +312,11 @@ export default function GuidePage() {
               종료일을 차례로 누르면(하루면 같은 날을 두 번) 출장이 추가되고, 날짜 수 × 60,000원이 Travel 엑셀 맨 아래에 한
               줄로 들어가요. <b>BPM에서 승인된 출장만</b> 등록해 주세요.
             </li>
+            <li>
+              내 차로 다녀온 출장은 <b>🚗 자차 출장 (Car Allowance)</b>에 등록하세요. 날짜와 다녀온 곳을 고르면 구간 거리와
+              그날 휘발유 가격으로 유류비를 계산해 Travel 엑셀에 한 줄로 넣고, 지도와 승인 메일 캡처가 담긴{" "}
+              <b>Car_Allowance.xlsx</b>를 함께 만들어요. 실제 다닌 길과 다르면 거리를 직접 고쳐 주세요.
+            </li>
           </ul>
         </Section>
 
@@ -333,6 +338,7 @@ export default function GuidePage() {
             <ZipFile badge="XLS" color="#1e7d45" name="Travel.xlsx" desc="Travel 제출 양식" />
             <ZipFile badge="PDF" color="#c0392b" name="Expense_Receipts.pdf" desc="Expense 영수증 (엑셀 순서)" />
             <ZipFile badge="PDF" color="#c0392b" name="Travel_Receipts.pdf" desc="Travel 영수증 (엑셀 순서)" />
+            <ZipFile badge="XLS" color="#1e7d45" name="Car_Allowance.xlsx" desc="자차 출장 (등록했을 때만)" />
             <ZipFile badge="TXT" color="#5f6873" name="영수증_리포트.txt" desc="짝짓기 결과·빠진 영수증" />
           </div>
           <Tip>
