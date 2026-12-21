@@ -1,4 +1,4 @@
-// 서버 전용: '똑똑한 AI'(RECORD_AI_MODEL)에게 묻고 JSON 으로 받는다. 내 기록·점검·글로 고치기가 함께 쓴다.
+// 서버 전용: '똑똑한 AI'(RECORD_AI_MODEL)에게 묻고 JSON 으로 받는다. 자료 읽기·점검·대화가 함께 쓴다.
 import OpenAI from "openai";
 import { DEFAULT_AI_MODEL, RECORD_AI_MODEL, isReasoningModel } from "./aiModel";
 import { recordAiUsage, type AiFeature } from "./aiUsage";

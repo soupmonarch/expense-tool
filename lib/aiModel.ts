@@ -4,7 +4,7 @@
 // Vercel 환경변수 OPENAI_MODEL(분류) / OPENAI_VISION_MODEL(영수증)로 바꿀 수 있다.
 export const DEFAULT_AI_MODEL = "gpt-5.6-luna";
 
-// '내 기록 넣기'·제출 전 점검·글로 고치기용. 어떤 형식의 글이든 이해해야 해서 한 단계 똑똑한 모델을 쓴다.
+// 자료 읽기·제출 전 점검·AI 대화용. 어떤 형식의 글이든 이해해야 해서 한 단계 똑똑한 모델을 쓴다.
 // Vercel 환경변수 OPENAI_RECORD_MODEL 로 바꿀 수 있다.
 export const RECORD_AI_MODEL = "gpt-6.1-terra";
 

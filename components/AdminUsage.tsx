@@ -10,9 +10,9 @@ import { AI_PRICE, KRW_PER_USD } from "@/lib/aiModel"; // 모델 가격·환율�
 const FEATURE: Record<string, string> = {
   receipt: "영수증 이미지 인식",
   translate: "Description 번역",
-  record: "내 기록 읽기",
+  record: "넣은 자료 읽기",
   check: "제출 전 점검",
-  edit: "글로 고치기",
+  edit: "AI와 대화",
   voice: "녹음 받아쓰기 (토큰 대신 초)",
   classify: "분류",
 };

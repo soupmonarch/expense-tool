@@ -90,7 +90,7 @@ export function recCandidates(p: PayInfo, items: RecItem[]): { r: RecItem; score
     .slice(0, 3);
 }
 
-// 자동으로 채울 짝: 식대 결제와 식사 기록이 서로에게 하나뿐인 최선일 때만.
+// 자동으로 채울 짝. 식대는 결제와 식사 기록이 서로에게 하나뿐인 최선일 때만.
 export function recAutoMatches(pays: PayInfo[], items: RecItem[]): Map<number, string> {
   const meals = items.filter((r) => r.kind === "meal" && !r.unsure);
   const wants = new Map<string, { pay: number; score: number }[]>();
@@ -105,6 +105,13 @@ export function recAutoMatches(pays: PayInfo[], items: RecItem[]): Map<number, s
   for (const [id, list] of wants) {
     list.sort((a, b) => a.score - b.score);
     if (!list[1] || list[1].score > list[0].score) out.set(list[0].pay, id);
+  }
+  // 교통·주차·숙박: 그날의 이동·출장 기록이 하나뿐이면 (출장 하나에 결제 여러 건이 붙어도 된다)
+  const trips = items.filter((r) => (r.kind === "drive" || r.kind === "trip") && !r.unsure);
+  for (const p of pays) {
+    if (!p.travel) continue;
+    const list = recCandidates(p, trips);
+    if (list.length === 1 && list[0].score <= 2) out.set(p.id, list[0].r.id);
   }
   return out;
 }

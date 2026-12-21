@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.1.0",
+    date: "2026-12-21",
+    changes: [
+      "'내 기록 넣기'와 '글로 고치기'를 'AI에게 말하기' 하나로 합쳤어요: 말하거나 파일을 넣으면 알아서 적용해요",
+      "AI가 바꾼 내용은 대화에 남고, 말마다 되돌릴 수 있어요",
+      "\"이번 달 식대 얼마야?\"처럼 물어볼 수도 있어요",
+      "출장·이동 기록이 그날 하나뿐이면 교통·주차 결제에도 자동으로 채워요",
+    ],
+  },
+  {
     version: "3.0.0",
     date: "2026-12-21",
     changes: [

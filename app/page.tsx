@@ -49,10 +49,9 @@ import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
 import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
 import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
-import RecordsPanel, { type ImportOffer } from "@/components/RecordsPanel";
+import ChatPanel, { ChatInput, type ChatChange, type ChatMsg, type ImportOffer } from "@/components/ChatPanel";
 import { CATEGORY_KO } from "@/lib/categoryLabels";
 import CheckDialog, { type AiIssue } from "@/components/CheckDialog";
-import EditByText, { type TextChange } from "@/components/EditByText";
 import { ruleIssues, type CheckRow } from "@/lib/precheck";
 import RecordImportDialog, { type ImportRow } from "@/components/RecordImportDialog";
 import { recAutoMatches, recCandidates, sameWho, type PayInfo, type RecFile, type RecItem } from "@/lib/records";
@@ -281,7 +280,8 @@ export default function Home() {
   const [side, setSide] = useState<"receipt" | "records" | "closed" | null>(null); // 검토 창 오른쪽 탭 (closed: 휴대폰에서 접음)
   const [recFocus, setRecFocus] = useState<string | null>(null); // 출처를 눌러 보러 간 기록·일정
   const [recNew, setRecNew] = useState<string | null>(null); // 방금 넣은 자료
-  const [recMsg, setRecMsg] = useState<string | null>(null);
+  const [chat, setChat] = useState<ChatMsg[]>([]); // AI와 나눈 대화 (화면 메모리에만)
+  const chatRun = useRef(0); // 새 작업을 시작하면 늦게 온 답은 버린다
   const [recDrop, setRecDrop] = useState(false);
   const [recImport, setRecImport] = useState<"drive" | "trip" | null>(null);
   const [recPrices, setRecPrices] = useState<Record<string, number | null>>({});
@@ -291,13 +291,6 @@ export default function Home() {
   const checkRun = useRef(0);
   const aiChecked = useRef<{ sig: string; issues: AiIssue[] } | null>(null);
   const [checkOk, setCheckOk] = useState<string[]>([]); // '괜찮아요'를 누른 것
-  // 글로 고치기 되돌리기
-  const [undoEdit, setUndoEdit] = useState<{
-    desc: Record<number, string>;
-    cats: Record<number, string>;
-    removed: number[];
-    ids: number[];
-  } | null>(null);
   const recItems = useMemo(() => recFiles.flatMap((f) => f.items), [recFiles]);
   const recById = useMemo(() => new Map(recItems.map((x) => [`rec:${x.id}`, x])), [recItems]);
   useEffect(() => {
@@ -561,8 +554,9 @@ export default function Home() {
     setCalPick({});
     setCalEvents(null);
     setRemovedIds([]);
-    setUndoEdit(null);
     setCheckOk([]);
+    chatRun.current++;
+    setChat((prev) => prev.filter((m) => m.fileId)); // 지난 결제를 고친 대화는 지운다
   }
 
   // 영수증 PDF 병합/파싱 결과 캐시 (분류하기 → 다운로드에서 재사용).
@@ -807,8 +801,9 @@ export default function Home() {
     setCalPick({});
     setCalEvents(null);
     setRemovedIds([]);
-    setUndoEdit(null);
     setCheckOk([]);
+    chatRun.current++;
+    setChat((prev) => prev.filter((m) => m.fileId)); // 지난 결제를 고친 대화는 지운다
     setSourceInfo(null);
     try {
       const fd = new FormData();
@@ -1233,16 +1228,18 @@ export default function Home() {
   }
   const fileOf = (r: RecItem) => recFiles.find((f) => f.items.includes(r));
 
+  // AI 가 하는 말을 대화에 한 줄 보탠다
+  const chatId = () => Math.random().toString(36).slice(2);
+  function say(text: string) {
+    setChat((prev) => [...prev, { id: chatId(), who: "ai", text }]);
+  }
+
   // 자료 넣기: 읽는 동안에도 계속 검토할 수 있다. 다 읽으면 추천이 저절로 늘어난다.
   async function addRecord(input: File | string) {
     const key = typeof input === "string" ? `t:${input}` : `f:${input.name}:${input.size}:${input.lastModified}`;
     setSide("records");
-    if (recKeys.current.has(key)) {
-      setRecMsg("이미 넣은 자료예요.");
-      return;
-    }
+    if (recKeys.current.has(key)) return say("이미 넣은 자료예요.");
     recKeys.current.add(key);
-    setRecMsg(null);
     const id = Math.random().toString(36).slice(2);
     const patch = (x: Partial<RecFile>) => setRecFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...x } : f)));
     setRecFiles((prev) => [
@@ -1259,6 +1256,7 @@ export default function Home() {
       },
       ...prev,
     ]);
+    setChat((prev) => [...prev, { id, who: "ai", text: "", fileId: id }]);
     try {
       const { readRecord } = await import("@/lib/recordRead");
       const iso = (d: string) => descDate(d).replace(/\./g, "-");
@@ -1306,6 +1304,7 @@ export default function Home() {
     setCalPick((prev) => Object.fromEntries(Object.entries(prev).filter(([, k]) => !gone.has(k))));
     recKeys.current.delete(f.key);
     setRecFiles((prev) => prev.filter((x) => x.id !== id));
+    setChat((prev) => prev.filter((m) => m.fileId !== id));
     if (recNew === id) setRecNew(null);
   }
 
@@ -1313,7 +1312,7 @@ export default function Home() {
   function recordAsReceipt(f: RecFile) {
     if (!f.file || receiptLoading) return;
     if (!/\.pdf$/i.test(f.file.name) && !isImageFile(f.file)) {
-      setRecMsg("영수증은 PDF나 사진만 넣을 수 있어요.");
+      say("영수증은 PDF나 사진만 넣을 수 있어요.");
       return;
     }
     const file = f.file;
@@ -1422,7 +1421,7 @@ export default function Home() {
       setCarStatus,
     );
     setCarStatus(null);
-    setRecMsg(
+    say(
       `자차 출장 ${fmt(added.length)}건을 넣었어요.` +
         (res.notFound.length ? ` 지도에서 못 찾은 곳: ${res.notFound.join(", ")}.` : "") +
         (res.error ? ` (${res.error})` : ""),
@@ -1684,7 +1683,7 @@ export default function Home() {
     return [`${fmt(sumAmount(list))}원`, ...[...fx].map(([c, n]) => `${fmt(n)} ${c}`)].join(" + ");
   };
 
-  // ---- 제출 전 점검 · 글로 고치기 ----
+  // ---- 제출 전 점검 · AI와 대화 ----
   const rowTitle = (p: Payload) => `${descDate(p.date).slice(5)} ${p.merchant || "(가맹점명 없음)"} ${money(p.amount, p.currency)}`;
   const rowSig = (p: Payload) => `${p.id}|${p.category}|${p.description}`;
   // 원본 행이 있는 결제만 (취소·환불 줄은 고칠 수 없다)
@@ -1698,6 +1697,7 @@ export default function Home() {
       currency: p.currency || "KRW",
       category: p.category,
       description: p.description || "",
+      mine: descEdits[p.id as number] !== undefined, // 사용자가 정한 문장
     }));
   function checkIssues() {
     const list: CheckRow[] = finalPayload.map((p) => {
@@ -1774,7 +1774,7 @@ export default function Home() {
   }
   function seeRow(id: number) {
     closeCheck();
-    if (receiptMatch) showReceipt(id);
+    if (receiptMatch) setPreviewId(id);
     setTimeout(() => {
       const el = document.getElementById(`pay-${id}`);
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -1787,61 +1787,151 @@ export default function Home() {
     const gone = list.filter((x) => x.remove).map((x) => x.id);
     if (gone.length > 0) setRemovedIds((prev) => [...prev, ...gone]);
   }
-  async function askEdit(request: string): Promise<{ changes: TextChange[]; message: string }> {
-    const target = editable;
-    const res = await fetch("/api/edit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rows: aiRowsOf(), request }),
-    });
-    const data = await readJsonSafe(res);
-    if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
-    const changes = (data.changes || []).map(
-      (x: { i: number; description: string; category: string; remove: boolean }): TextChange => {
-        const p = target[x.i];
-        const description = x.description && !x.remove ? withRowDate(x.description, p.date) : "";
-        const category = x.remove ? "" : x.category;
-        const ko = (c: string) => CATEGORY_KO[c as Category] || c;
-        return {
-          id: p.id as number,
-          title: rowTitle(p),
-          description: description === p.description ? "" : description,
-          category,
-          remove: x.remove,
-          lines: [
-            ...(category ? [{ label: "분류", before: ko(p.category), after: ko(category) }] : []),
-            ...(description && description !== p.description
-              ? [{ label: "Description", before: p.description || "", after: description }]
-              : []),
-          ],
-        };
-      },
-    );
-    return { changes: changes.filter((x: TextChange) => x.remove || x.lines.length > 0), message: data.message || "" };
+  // 답을 기다리는 동안 화면이 바뀔 수 있으므로, 적용할 때는 늘 지금 값을 본다
+  const live = useRef({ rows: editable, edits: descEdits, chat });
+  live.current = { rows: editable, edits: descEdits, chat };
+
+  const chatBusy = chat.some((m) => m.busy);
+  async function sendChat(text: string) {
+    setSide("records");
+    // 긴 글은 메모나 메일을 붙여 넣은 것: 시키는 말로 듣지 않고 자료로만 읽는다
+    if (text.length > 1200 || text.split("\n").length > 15) return void addRecord(text);
+    const run = chatRun.current;
+    const sent = editable;
+    const reply: ChatMsg = { id: chatId(), who: "ai", text: "", busy: true };
+    setChat((prev) => [...prev, { id: chatId(), who: "me", text }, reply]);
+    const finish = (x: Partial<ChatMsg>) =>
+      setChat((prev) => prev.map((m) => (m.id === reply.id ? { ...m, busy: false, ...x } : m)));
+    const iso = (d: string) => descDate(d).replace(/\./g, "-");
+    const byCategory = new Map<string, Payload[]>();
+    for (const p of finalPayload) byCategory.set(p.category, [...(byCategory.get(p.category) || []), p]);
+    const totals = [
+      `전체 ${finalPayload.length}건 ${sumLabel(finalPayload)}`,
+      `Expense ${finalExpense.length}건 ${sumLabel(finalExpense)}`,
+      `Travel ${finalTravel.length}건 ${sumLabel(finalTravel)}`,
+      ...[...byCategory].map(([c, l]) => `${CATEGORY_KO[c as Category] || c} ${l.length}건 ${sumLabel(l)}`),
+    ];
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: text,
+          rows: aiRowsOf(),
+          totals,
+          notes: recItems.map((x) => ({ date: x.date, text: x.text })),
+          history: chat
+            .filter((m) => m.text || m.changes?.length)
+            .slice(-6)
+            .map((m) => ({
+              who: m.who,
+              text: [
+                m.changes?.length &&
+                  `${m.undone ? "(되돌림) " : ""}고침: ${m.changes.map((c) => `${c.title} → ${c.remove ? "빼기" : c.lines.map((l) => l.after).join(", ")}`).join("; ")}`,
+                m.text,
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            })),
+          today: new Date().toLocaleDateString("sv-SE"),
+          from: iso(monthInfo.from),
+          to: iso(monthInfo.to),
+        }),
+      });
+      const data = await readJsonSafe(res);
+      if (run !== chatRun.current) return;
+      if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
+      if (data.undo) {
+        const lastDone = [...live.current.chat].reverse().find((m) => m.changes?.length && !m.undone);
+        if (lastDone) undoChat(lastDone.id);
+        return finish({
+          text: lastDone
+            ? `마지막에 고친 것을 되돌렸어요: ${lastDone.changes![0].title}${lastDone.changes!.length > 1 ? ` 외 ${lastDone.changes!.length - 1}건` : ""}`
+            : "되돌릴 것이 없어요.",
+        });
+      }
+      const ko = (c: string) => CATEGORY_KO[c as Category] || c;
+      const changes = (data.changes || []).flatMap(
+        (x: { i: number; description: string; category: string; remove: boolean }): ChatChange[] => {
+          const p = live.current.rows.find((q) => q.id === sent[x.i]?.id);
+          if (!p) return []; // 그사이 사라진 결제
+          const text = x.description && !x.remove ? withRowDate(x.description, p.date) : "";
+          const description = text === p.description ? "" : text;
+          const category = x.remove || x.category === p.category ? "" : x.category;
+          if (!x.remove && !description && !category) return [];
+          return [
+            {
+              id: p.id as number,
+              title: rowTitle(p),
+              description,
+              category,
+              remove: x.remove,
+              prevEdit: live.current.edits[p.id as number],
+              prevCategory: p.category,
+              lines: [
+                ...(category ? [{ label: "분류", before: ko(p.category), after: ko(category) }] : []),
+                ...(description ? [{ label: "Description", before: p.description || "", after: description }] : []),
+              ],
+            },
+          ];
+        },
+      );
+      applyEdits(changes);
+      // 결제와 맞지 않는 이야기는 기억해 두고, 나중에 영수증이 들어오면 짝짓는다
+      const events = (data.events || []) as Omit<RecItem, "id" | "unsure">[];
+      const squash = (t: string) => t.replace(/\s/g, "");
+      if (events.length > 0) {
+        setRecFiles((prev) => [
+          {
+            id: reply.id,
+            key: `c:${reply.id}`,
+            name: `말한 내용 “${text.replace(/\s+/g, " ").slice(0, 18)}”`,
+            file: null,
+            status: "done",
+            note: "",
+            items: events.map((e) => ({
+              ...e,
+              id: chatId(),
+              unsure: !e.quote || !squash(text).includes(squash(e.quote)),
+            })),
+            approval: false,
+            kind: "record",
+          },
+          ...prev,
+        ]);
+        setRecNew(reply.id);
+      }
+      finish({
+        changes,
+        fileId: events.length > 0 ? reply.id : undefined,
+        text:
+          data.reply ||
+          (changes.length + events.length > 0
+            ? ""
+            : data.changes?.length
+              ? "이미 그렇게 되어 있어요."
+              : "바꿀 결제를 찾지 못했어요. 날짜나 가게 이름을 함께 말해 주세요."),
+      });
+    } catch (e) {
+      if (run === chatRun.current) finish({ text: `⚠️ ${e instanceof Error ? e.message : String(e)}` });
+    }
   }
-  function applyTextEdits(list: TextChange[]) {
-    const ids = list.map((x) => x.id);
-    setUndoEdit({
-      ids,
-      desc: Object.fromEntries(ids.filter((i) => descEdits[i] !== undefined).map((i) => [i, descEdits[i]])),
-      cats: Object.fromEntries(list.filter((x) => x.category).map((x) => [x.id, rowById.get(x.id)?.category || ""])),
-      removed: list.filter((x) => x.remove).map((x) => x.id),
-    });
-    applyEdits(list);
-  }
-  function undoTextEdits() {
-    if (!undoEdit) return;
+  // 그 말로 바꾼 것만 되돌린다. 그 뒤에 사용자가 다시 고친 줄은 건드리지 않는다.
+  function undoChat(msgId: string) {
+    const list = live.current.chat.find((m) => m.id === msgId)?.changes || [];
     setDescEdits((prev) => {
       const next = { ...prev };
-      for (const i of undoEdit.ids) {
-        if (undoEdit.desc[i] === undefined) delete next[i];
-        else next[i] = undoEdit.desc[i];
+      for (const c of list) {
+        if (!c.description || next[c.id] !== c.description) continue;
+        if (c.prevEdit === undefined) delete next[c.id];
+        else next[c.id] = c.prevEdit;
       }
       return next;
     });
-    for (const [i, c] of Object.entries(undoEdit.cats)) setRowsCategory([Number(i)], c);
-    setRemovedIds((prev) => prev.filter((i) => !undoEdit.removed.includes(i)));
-    setUndoEdit(null);
+    for (const c of list) if (c.category && live.current.rows.find((p) => p.id === c.id)?.category === c.category) setRowsCategory([c.id], c.prevCategory);
+    const removed = list.filter((c) => c.remove).map((c) => c.id);
+    if (removed.length > 0) setRemovedIds((prev) => prev.filter((i) => !removed.includes(i)));
+    setChat((prev) => prev.map((m) => (m.id === msgId ? { ...m, undone: true } : m)));
   }
 
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
@@ -2107,9 +2197,26 @@ export default function Home() {
   function renderSide(compact: boolean) {
     const focusCal = recFocus ? calById.get(recFocus) : undefined;
     const reading = recFiles.some((f) => f.status === "reading");
-    const fresh = recNew
-      ? finalPayload.filter((p) => suggestions(p).some((c) => c.rec && fileOf(c.rec)?.id === recNew)).length
-      : 0;
+    // 넣은 자료마다 몇 건에 채웠고 몇 건에 후보가 있는지
+    const results: Record<string, { filled: number; maybe: number }> = {};
+    if (recItems.length > 0)
+      for (const p of editable) {
+        const picked = descEdits[p.id as number] === undefined ? pickedKey(p) : "";
+        const seen = new Set<string>();
+        for (const c of suggestions(p)) {
+          const f = c.rec && fileOf(c.rec);
+          if (!f) continue;
+          results[f.id] ||= { filled: 0, maybe: 0 };
+          if (picked === c.key) {
+            results[f.id].filled++;
+            if (seen.has(f.id)) results[f.id].maybe--;
+            seen.add(f.id);
+          } else if (!seen.has(f.id)) {
+            results[f.id].maybe++;
+            seen.add(f.id);
+          }
+        }
+      }
     const offers: ImportOffer[] = [];
     const legs = driveLeft.reduce((n, g) => n + g.legs.length, 0);
     if (legs > 0)
@@ -2150,7 +2257,7 @@ export default function Home() {
       <div style={compact ? previewPanelCompact : previewPanel}>
         <div role="tablist" style={sideTabs}>
           {tab("receipt", "🧾 영수증")}
-          {tab("records", `📥 내 기록 넣기${recFiles.length ? ` (${recFiles.length})` : ""}${reading ? " …" : ""}`)}
+          {tab("records", `💬 AI에게 말하기${reading || chatBusy ? " …" : ""}`)}
         </div>
         {sideNow === "receipt" &&
           (receiptMatch ? (
@@ -2161,24 +2268,18 @@ export default function Home() {
         {/* 적던 글과 접고 편 상태가 남도록 탭을 바꿔도 없애지 않는다 */}
         <div
           style={{
-            ...(compact ? { ...previewBodyCompact, maxHeight: 280 } : previewBody),
+            ...(compact ? { ...previewBodyCompact, maxHeight: "24vh" } : previewBody),
             ...(sideNow === "records" ? null : { display: "none" }),
           }}
         >
-          <RecordsPanel
+          <ChatPanel
+            messages={chat}
             files={recFiles}
+            results={results}
             focus={recFocus?.startsWith("rec:") ? recFocus.slice(4) : null}
-            notice={
-              [
-                recMsg,
-                recNew &&
-                  (fresh > 0
-                    ? `새 추천이 결제 ${fmt(fresh)}건에 생겼어요. 왼쪽 목록에서 '새' 표시를 확인해 주세요.`
-                    : "방금 넣은 자료에서 결제와 맞는 기록은 찾지 못했어요."),
-              ]
-                .filter(Boolean)
-                .join(" ") || null
-            }
+            visible={sideNow === "records"}
+            onUndo={undoChat}
+            onSee={seeRow}
             offers={offers}
             calendar={calendarForm}
             calendarOn={!!calEvents}
@@ -2187,12 +2288,11 @@ export default function Home() {
                 ? `${focusCal.start}${focusCal.allDay ? " (종일)" : ` ~ ${focusCal.end.slice(11)}`} · ${focusCal.title}${focusCal.location ? ` · ${focusCal.location}` : ""}`
                 : null
             }
-            onFiles={addRecordFiles}
-            onText={(t) => void addRecord(t)}
             onRemove={removeRecord}
             onAsReceipt={recordAsReceipt}
           />
         </div>
+        <ChatInput busy={chatBusy} onSend={(t) => void sendChat(t)} onFiles={addRecordFiles} />
       </div>
     );
   }
@@ -2301,7 +2401,7 @@ export default function Home() {
         {descBusy !== id && value && !isEnglish(value) && <div style={descWarn}>⚠️ 영어로 고쳐 주세요</div>}
         {calPick[id] === undefined && descEdits[id] === undefined && pickedKey(p) && (
           <div style={calAutoNote}>
-            {recAuto.has(id) ? "📄 내 기록으로" : "📅 일정으로"} 자동 채웠어요. 아니면 파란 문장을 눌러 해제하세요.
+            {recAuto.has(id) ? "📄 넣은 자료로" : "📅 일정으로"} 자동 채웠어요. 아니면 파란 문장을 눌러 해제하세요.
           </div>
         )}
         {rememberedFor(descMemory, p.merchant)
@@ -2955,7 +3055,7 @@ export default function Home() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {recDrop && <div style={dropCover}>📥 여기에 놓으면 &lsquo;내 기록&rsquo;에 넣어요</div>}
+            {recDrop && <div style={dropCover}>📥 여기에 놓으면 AI가 읽고 알아서 넣어요</div>}
             <h2 style={modalTitle}>검토</h2>
             <p style={modalSub}>
               확인 필요 항목을 정리하고 전체 목록을 확인해 주세요. 아래 내용 그대로 엑셀이 만들어져요.
@@ -2971,7 +3071,6 @@ export default function Home() {
             >
             {narrow && renderSide(true)}
             <div style={reviewList}>
-              <EditByText ask={askEdit} onApply={applyTextEdits} onUndo={undoEdit ? undoTextEdits : null} />
               <div style={finalSummary}>
                 <div>
                   🧾 Expense {fmt(finalExpense.length)}건 ·{" "}
