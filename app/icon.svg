@@ -1,5 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="11" fill="#1f2329"/>
-  <path d="M15 10h18a1.5 1.5 0 0 1 1.5 1.5V38l-3.4-2.2-3.4 2.2-3.2-2.2-3.2 2.2-3.4-2.2-3.4 2.2V11.5A1.5 1.5 0 0 1 15 10z" fill="#fff"/>
-  <path d="M18.5 23.5l3.6 3.6 7.4-7.6" fill="none" stroke="#2d6cdf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<defs>
+<linearGradient id="lg-bg" x1="8" y1="0" x2="40" y2="48" gradientUnits="userSpaceOnUse"><stop stop-color="#74b0ff"/><stop offset=".5" stop-color="#2d6cdf"/><stop offset="1" stop-color="#1c3cab"/></linearGradient>
+<linearGradient id="lg-gloss" x1="0" y1="0" x2="0" y2="26" gradientUnits="userSpaceOnUse"><stop stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="lg-paper" x1="14" y1="8" x2="32" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#d5e2fb"/></linearGradient>
+<radialGradient id="lg-coin" cx="32.5" cy="29.5" r="12" gradientUnits="userSpaceOnUse"><stop stop-color="#7df0bd"/><stop offset=".55" stop-color="#1fc17b"/><stop offset="1" stop-color="#0b8f58"/></radialGradient>
+</defs>
+<rect width="48" height="48" rx="13" fill="url(#lg-bg)"/>
+<rect width="48" height="26" rx="13" fill="url(#lg-gloss)"/>
+<g transform="rotate(-8 22 23)">
+<path d="M14 9.5h17a2 2 0 0 1 2 2V38l-3.5-2.3L26 38l-3.5-2.3L19 38l-3.5-2.3L12 38V11.5a2 2 0 0 1 2-2z" transform="translate(1.6 2.6)" fill="#0a2470" fill-opacity=".34"/>
+<path d="M14 9.5h17a2 2 0 0 1 2 2V38l-3.5-2.3L26 38l-3.5-2.3L19 38l-3.5-2.3L12 38V11.5a2 2 0 0 1 2-2z" fill="url(#lg-paper)"/>
+<rect x="16" y="14.5" width="9" height="2.8" rx="1.4" fill="#2d6cdf"/>
+<rect x="16" y="20.3" width="13" height="2.2" rx="1.1" fill="#a9c3f2"/>
+<rect x="16" y="25.2" width="9.5" height="2.2" rx="1.1" fill="#a9c3f2"/>
+</g>
+<circle cx="35" cy="35" r="9" fill="#0a2470" fill-opacity=".32"/>
+<circle cx="34.2" cy="33.2" r="9" fill="url(#lg-coin)"/>
+<circle cx="34.2" cy="33.2" r="8.5" fill="none" stroke="#fff" stroke-opacity=".45"/>
+<path d="M30.2 33.6l2.9 2.9 5.3-5.8" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

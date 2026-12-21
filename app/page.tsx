@@ -49,16 +49,26 @@ import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
 import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
 import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
+import RecordsPanel, { type ImportOffer } from "@/components/RecordsPanel";
+import { CATEGORY_KO } from "@/lib/categoryLabels";
+import CheckDialog, { type AiIssue } from "@/components/CheckDialog";
+import EditByText, { type TextChange } from "@/components/EditByText";
+import { ruleIssues, type CheckRow } from "@/lib/precheck";
+import RecordImportDialog, { type ImportRow } from "@/components/RecordImportDialog";
+import { recAutoMatches, recCandidates, sameWho, type PayInfo, type RecFile, type RecItem } from "@/lib/records";
+import { alreadyAdded, groupAmount, groupDrives, resolveTrips, toCarTrip, uniqueDrives } from "@/lib/carImport";
 import { allowanceRow, daysLabel, tripDays, type Trip } from "@/lib/travelAllowance";
 import Logo from "@/components/Logo";
 import { getDeviceId } from "@/lib/clientId";
 import {
   calendarDescription,
+  counterpartOf,
   defaultDescription,
   descDate,
   descriptionVariants,
   isEnglish,
   isOnlineLocation,
+  recordDescription,
   shopName,
 } from "@/lib/description";
 import type { CalEvent } from "@/lib/ical";
@@ -265,6 +275,31 @@ export default function Home() {
   const [calError, setCalError] = useState<string | null>(null);
   const [calNames, setCalNames] = useState<Record<string, string>>({});
   const [calTranslating, setCalTranslating] = useState(false);
+  // 내 기록: 사용자가 넣은 메모·표·PDF 에서 찾은 일들 (화면 메모리에만, 저장하지 않음)
+  const [recFiles, setRecFiles] = useState<RecFile[]>([]);
+  const recKeys = useRef<Set<string>>(new Set());
+  const [side, setSide] = useState<"receipt" | "records" | "closed" | null>(null); // 검토 창 오른쪽 탭 (closed: 휴대폰에서 접음)
+  const [recFocus, setRecFocus] = useState<string | null>(null); // 출처를 눌러 보러 간 기록·일정
+  const [recNew, setRecNew] = useState<string | null>(null); // 방금 넣은 자료
+  const [recMsg, setRecMsg] = useState<string | null>(null);
+  const [recDrop, setRecDrop] = useState(false);
+  const [recImport, setRecImport] = useState<"drive" | "trip" | null>(null);
+  const [recPrices, setRecPrices] = useState<Record<string, number | null>>({});
+  const [carStatus, setCarStatus] = useState<string | null>(null);
+  // 제출 전 점검 (다운로드를 누르면 한 번). AI 결과는 내용이 그대로면 다시 묻지 않는다.
+  const [check, setCheck] = useState<{ ai: "loading" | "done" | "failed"; issues: AiIssue[] } | null>(null);
+  const checkRun = useRef(0);
+  const aiChecked = useRef<{ sig: string; issues: AiIssue[] } | null>(null);
+  const [checkOk, setCheckOk] = useState<string[]>([]); // '괜찮아요'를 누른 것
+  // 글로 고치기 되돌리기
+  const [undoEdit, setUndoEdit] = useState<{
+    desc: Record<number, string>;
+    cats: Record<number, string>;
+    removed: number[];
+    ids: number[];
+  } | null>(null);
+  const recItems = useMemo(() => recFiles.flatMap((f) => f.items), [recFiles]);
+  const recById = useMemo(() => new Map(recItems.map((x) => [`rec:${x.id}`, x])), [recItems]);
   useEffect(() => {
     try {
       setAiReceipt(localStorage.getItem("expense_tool_receipt_reader") !== "ocr");
@@ -526,6 +561,8 @@ export default function Home() {
     setCalPick({});
     setCalEvents(null);
     setRemovedIds([]);
+    setUndoEdit(null);
+    setCheckOk([]);
   }
 
   // 영수증 PDF 병합/파싱 결과 캐시 (분류하기 → 다운로드에서 재사용).
@@ -714,7 +751,12 @@ export default function Home() {
           description: d.description,
         });
       }
-      if (!cancelled) setPhoneItems((prev) => [...prev.filter((p) => !p.auto), ...items]);
+      // 이미 금액 등을 고친 줄은 그대로 둔다 (검토 중에 영수증을 더 넣었을 때)
+      if (!cancelled)
+        setPhoneItems((prev) => [
+          ...prev.filter((p) => !p.auto),
+          ...items.map((x) => prev.find((p) => p.auto && p.key === x.key) || x),
+        ]);
     })();
     return () => {
       cancelled = true;
@@ -765,6 +807,8 @@ export default function Home() {
     setCalPick({});
     setCalEvents(null);
     setRemovedIds([]);
+    setUndoEdit(null);
+    setCheckOk([]);
     setSourceInfo(null);
     try {
       const fd = new FormData();
@@ -1017,6 +1061,25 @@ export default function Home() {
   const rowById = useMemo(() => new Map((rows || []).map((r) => [r.id, r])), [rows]);
   const calById = useMemo(() => new Map((calEvents || []).map((e) => [calKey(e), e])), [calEvents]);
 
+  // 결제 ↔ 내 기록 짝짓기에 쓰는 값
+  const payOf = (p: { id?: number; date: string; amount: number; currency: string; category: string }): PayInfo => ({
+    id: p.id ?? -1,
+    date: descDate(p.date).replace(/\./g, "-"),
+    time: p.id !== undefined ? rowById.get(p.id)?.time || "" : "",
+    amount: p.amount,
+    currency: p.currency || "KRW",
+    meal: p.category === "KR-Business Entertainment Expenses",
+    travel: isTravelCategory(p.category),
+  });
+  const recAuto = useMemo(
+    () =>
+      recItems.length === 0
+        ? new Map<number, string>()
+        : recAutoMatches((rows || []).filter((x) => !removedIds.includes(x.id)).map(payOf), recItems),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, recItems, removedIds],
+  );
+
   // 이 행의 Description: 직접 고친 문장 > 고른 캘린더 일정 > 기본 문장
   function descFor(p: Payload): string {
     if (p.id !== undefined) {
@@ -1029,6 +1092,12 @@ export default function Home() {
 
   // AI 가 영수증에서 '무엇을 샀는지' 읽었으면 그 문장을 첫 후보로 (캘린더 일정을 고르면 일정이 우선)
   function variantsFor(p: Payload): string[] {
+    const rec = recById.get(pickedKey(p));
+    if (rec) {
+      const first = recordDescription(p, rec);
+      const more = rec.who ? descriptionVariants(p, { title: rec.who, location: rec.place }, { [rec.who]: rec.who }) : [];
+      return [first, ...more.filter((t) => t !== first)];
+    }
     const ev = calById.get(pickedKey(p));
     const list = descriptionVariants(p, ev, calNames);
     const summary = p.id !== undefined ? rowById.get(p.id)?.summary?.trim() : "";
@@ -1069,6 +1138,9 @@ export default function Home() {
       delete next[id];
       return next;
     });
+    // 문장을 직접 고르기 시작했으므로, 나중에 자료를 더 넣어도 바뀌지 않게 지금 고른 것을 고정한다
+    const key = pickedKey(p);
+    setCalPick((prev) => ({ ...prev, [id]: key }));
     setDescVariant((prev) => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
   }
 
@@ -1101,7 +1173,10 @@ export default function Home() {
   // 이 행에 적용할 일정: 사용자가 고른 것(""은 끈 것) > 자동으로 채울 만한 것
   function pickedKey(p: Payload): string {
     if (p.id === undefined) return "";
-    return calPick[p.id] ?? autoPick(p);
+    const set = calPick[p.id];
+    if (set !== undefined) return set;
+    const rec = recAuto.get(p.id);
+    return rec ? `rec:${rec}` : autoPick(p);
   }
 
   // 자동 채움: 접대비(식대) 결제에서, 앞뒤 1시간 안의 일정(종일·온라인 회의 제외)이 딱 하나일 때만
@@ -1133,6 +1208,225 @@ export default function Home() {
       .filter((x): x is { e: CalEvent; score: number } => !!x)
       .sort((a, b) => a.score - b.score)
       .slice(0, 3);
+  }
+
+  // 이 행의 추천 목록: 내 기록 + 캘린더. 같은 일이면 하나로 합치고 출처를 둘 다 보여 준다.
+  function suggestions(p: Payload): { key: string; text: string; rec?: RecItem; cal?: CalEvent }[] {
+    const cals = calCandidates(p);
+    const used = new Set<string>();
+    const out: { key: string; text: string; rec?: RecItem; cal?: CalEvent }[] = [];
+    if (p.id !== undefined && recItems.length > 0) {
+      const list = recCandidates(payOf(p), recItems).map((x) => x.r);
+      const mine = recById.get(pickedKey(p));
+      if (mine && !list.includes(mine)) list.unshift(mine);
+      for (const rec of list) {
+        const cal = cals.find(
+          (e) => !used.has(calKey(e)) && sameWho(rec.who || rec.text, calNames[e.title] || counterpartOf(e.title)),
+        );
+        if (cal) used.add(calKey(cal));
+        out.push({ key: `rec:${rec.id}`, text: recordDescription(p, rec), rec, cal });
+      }
+    }
+    for (const e of cals)
+      if (!used.has(calKey(e))) out.push({ key: calKey(e), text: calendarDescription(p, e, calNames), cal: e });
+    return out;
+  }
+  const fileOf = (r: RecItem) => recFiles.find((f) => f.items.includes(r));
+
+  // 자료 넣기: 읽는 동안에도 계속 검토할 수 있다. 다 읽으면 추천이 저절로 늘어난다.
+  async function addRecord(input: File | string) {
+    const key = typeof input === "string" ? `t:${input}` : `f:${input.name}:${input.size}:${input.lastModified}`;
+    setSide("records");
+    if (recKeys.current.has(key)) {
+      setRecMsg("이미 넣은 자료예요.");
+      return;
+    }
+    recKeys.current.add(key);
+    setRecMsg(null);
+    const id = Math.random().toString(36).slice(2);
+    const patch = (x: Partial<RecFile>) => setRecFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...x } : f)));
+    setRecFiles((prev) => [
+      {
+        id,
+        key,
+        name: typeof input === "string" ? `붙여 넣은 글 “${input.replace(/\s+/g, " ").slice(0, 18)}…”` : input.name,
+        file: typeof input === "string" ? null : input,
+        status: "reading",
+        note: "여는 중…",
+        items: [],
+        approval: false,
+        kind: "record",
+      },
+      ...prev,
+    ]);
+    try {
+      const { readRecord } = await import("@/lib/recordRead");
+      const iso = (d: string) => descDate(d).replace(/\./g, "-");
+      const got = await readRecord(input, { from: iso(monthInfo.from), to: iso(monthInfo.to) }, (note) => patch({ note }));
+      // 영어로만 적기로 했으므로 남은 한글·중국어는 한 번 더 바꾼다
+      const foreign = [...new Set(got.items.map((x) => x.text).filter((t) => !isEnglish(t)))];
+      if (foreign.length > 0) {
+        try {
+          const en = await toEnglish(foreign, "sentence");
+          got.items.forEach((x) => (x.text = en[x.text] || x.text));
+        } catch {
+          /* 실패하면 행에 '영어로 고쳐 주세요' 가 뜬다 */
+        }
+      }
+      patch({
+        status: "done",
+        items: got.items,
+        approval: got.approval,
+        kind: got.kind,
+        transcript: got.transcript,
+        note: [
+          got.failed > 0 && `자료의 일부(${got.failed}곳)를 읽지 못했어요. 빼고 다시 넣어 주세요.`,
+          got.cut && "자료가 너무 길어서 뒷부분은 읽지 못했어요. 나눠서 넣어 주세요.",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      });
+      setRecNew(id);
+    } catch (e) {
+      recKeys.current.delete(key); // 다시 넣을 수 있게
+      patch({ status: "error", note: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  const addRecordFiles = (list: File[]) => list.forEach((f) => void addRecord(f));
+
+  // 자료를 빼면 추천도 사라진다. 이미 직접 고른 문장은 글로 남긴다.
+  function removeRecord(id: string) {
+    const f = recFiles.find((x) => x.id === id);
+    if (!f) return;
+    const gone = new Set(f.items.map((x) => `rec:${x.id}`));
+    const keep: Record<number, string> = {};
+    for (const p of finalizeRows())
+      if (p.id !== undefined && descEdits[p.id] === undefined && gone.has(calPick[p.id] ?? "")) keep[p.id] = descFor(p);
+    setDescEdits((prev) => ({ ...keep, ...prev }));
+    setCalPick((prev) => Object.fromEntries(Object.entries(prev).filter(([, k]) => !gone.has(k))));
+    recKeys.current.delete(f.key);
+    setRecFiles((prev) => prev.filter((x) => x.id !== id));
+    if (recNew === id) setRecNew(null);
+  }
+
+  // 내 기록 칸에 잘못 넣은 영수증 → 영수증으로 옮겨 다시 짝짓는다
+  function recordAsReceipt(f: RecFile) {
+    if (!f.file || receiptLoading) return;
+    if (!/\.pdf$/i.test(f.file.name) && !isImageFile(f.file)) {
+      setRecMsg("영수증은 PDF나 사진만 넣을 수 있어요.");
+      return;
+    }
+    const file = f.file;
+    removeRecord(f.id);
+    if (restoredMode === "excel") setRestoredMode("both");
+    setReceiptParsed(null);
+    setReceiptFiles((prev) => [...prev, file]);
+    setSide("receipt");
+  }
+
+  // 자차 이동: 이어지는 구간을 출장으로 묶는다
+  const driveGroups = useMemo(() => groupDrives(uniqueDrives(recFiles)), [recFiles]);
+  const driveLeft = driveGroups.filter((g) => !alreadyAdded(g, carTrips));
+  const dayLabel = (a: string, b: string) => {
+    const d = (x: string) => x.slice(5).replace("-", ".");
+    return a === b ? d(a) : `${d(a)} ~ ${d(b)}`;
+  };
+  // 출장 날짜: 자차 출장과 기록의 '출장'에서. 해외 일비는 금액 기준이 아직 정해지지 않아 고를 수 없다.
+  const tripRows: ImportRow[] = (() => {
+    const have = new Set(tripDays(trips));
+    const seen = new Map<string, ImportRow>();
+    const list = [
+      ...driveGroups.map((g) => ({ start: g.start, end: g.end, text: g.purpose, abroad: g.abroad, unsure: g.legs.some((l) => l.unsure) })),
+      ...recItems.filter((x) => x.kind === "trip").map((x) => ({ start: x.date, end: x.end, text: x.text, abroad: x.abroad, unsure: x.unsure })),
+    ];
+    for (const x of list) {
+      const id = `${x.start}|${x.end}`;
+      const days = tripDays([{ start: x.start, end: x.end }]);
+      const row: ImportRow = {
+        id,
+        month: x.start.slice(0, 7),
+        title: `${dayLabel(x.start, x.end)} · ${days.length}일`,
+        sub: x.text,
+        checked: days.length > 1 && !x.unsure,
+        won: days.length * 60_000,
+        warn: x.unsure ? "원문에서 확인하지 못했어요." : days.length === 1 ? "당일이에요. 승인된 출장이면 체크해 주세요." : undefined,
+        off: x.abroad
+          ? "해외 출장이에요. 해외 일비는 금액 기준을 확인하는 중이라 아직 넣을 수 없어요."
+          : days.every((d) => have.has(d))
+            ? "이미 등록한 날짜예요."
+            : undefined,
+      };
+      const old = seen.get(id);
+      if (!old) seen.set(id, row);
+      else if (row.off && !old.off) seen.set(id, { ...row, sub: old.sub });
+    }
+    return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
+  })();
+  const driveRows: ImportRow[] = driveGroups.map((g) => {
+    const won = groupAmount(g, recPrices[g.start] ?? null);
+    const warn = [
+      g.legs.some((l) => l.unsure) && "원문에서 확인하지 못한 구간이 있어요.",
+      won === 0 && "이 날짜의 유가를 찾지 못했어요. 넣은 뒤 직접 적어 주세요.",
+      won > 0 && g.docAmount !== null && g.docAmount !== won && `자료에는 ${fmt(g.docAmount)}원, 사이트 계산은 ${fmt(won)}원이에요 (단가나 거리 차이).`,
+    ].filter(Boolean);
+    return {
+      id: g.id,
+      month: g.start.slice(0, 7),
+      title: `${dayLabel(g.start, g.end)} · ${fmt(g.km)}km${won ? ` · ${fmt(won)}원` : ""}`,
+      sub: `${[g.legs[0].from, ...g.legs.map((l) => l.to)].join(" → ")} (${g.purpose})`,
+      warn: warn.join(" ") || undefined,
+      off: alreadyAdded(g, carTrips) ? "이미 넣은 출장이에요." : undefined,
+      checked: !g.legs.some((l) => l.unsure),
+      won,
+    };
+  });
+  async function openDriveImport() {
+    const days = [...new Set(driveGroups.map((g) => g.start))].filter((d) => !recPrices[d]);
+    const got = await Promise.all(
+      days.map(async (d) => {
+        try {
+          const data = await readJsonSafe(await fetch(`/api/fuel-price?date=${d}`));
+          return [d, typeof data.price === "number" ? data.price : null] as const;
+        } catch {
+          return [d, null] as const;
+        }
+      }),
+    );
+    setRecPrices((prev) => ({ ...prev, ...Object.fromEntries(got) }));
+    setRecImport("drive");
+  }
+  async function importDrives(ids: string[]) {
+    setRecImport(null);
+    const chosen = driveGroups.filter((g) => ids.includes(g.id));
+    setCarStatus("승인 자료를 그림으로 바꾸는 중…");
+    // 승인 메일이면 승인 증빙으로 함께 넣는다
+    const mails = new Map<string, string[]>();
+    const { evidenceImages } = await import("@/lib/recordRead");
+    const filesFor = (g: (typeof chosen)[number]) =>
+      recFiles.filter((f) => f.approval && f.file && g.legs.some((l) => f.items.includes(l)));
+    for (const f of new Set(chosen.flatMap(filesFor))) {
+      try {
+        mails.set(f.id, await evidenceImages(f.file as File));
+      } catch {
+        /* 그림으로 못 바꾸면 '승인 메일이 빠졌어요' 가 뜬다 */
+      }
+    }
+    const added = chosen.map((g) =>
+      toCarTrip(g, recPrices[g.start] ?? null, filesFor(g).flatMap((f) => mails.get(f.id) || [])),
+    );
+    setCarTrips((prev) => [...prev, ...added]);
+    setCarOpen(true);
+    const res = await resolveTrips(
+      added,
+      (id, f) => setCarTrips((prev) => prev.map((t) => (t.id === id ? f(t) : t))),
+      setCarStatus,
+    );
+    setCarStatus(null);
+    setRecMsg(
+      `자차 출장 ${fmt(added.length)}건을 넣었어요.` +
+        (res.notFound.length ? ` 지도에서 못 찾은 곳: ${res.notFound.join(", ")}.` : "") +
+        (res.error ? ` (${res.error})` : ""),
+    );
   }
 
   async function loadCalendar() {
@@ -1390,6 +1684,166 @@ export default function Home() {
     return [`${fmt(sumAmount(list))}원`, ...[...fx].map(([c, n]) => `${fmt(n)} ${c}`)].join(" + ");
   };
 
+  // ---- 제출 전 점검 · 글로 고치기 ----
+  const rowTitle = (p: Payload) => `${descDate(p.date).slice(5)} ${p.merchant || "(가맹점명 없음)"} ${money(p.amount, p.currency)}`;
+  const rowSig = (p: Payload) => `${p.id}|${p.category}|${p.description}`;
+  // 원본 행이 있는 결제만 (취소·환불 줄은 고칠 수 없다)
+  const editable = finalPayload.filter((p) => p.id !== undefined);
+  const aiRowsOf = () =>
+    editable.map((p) => ({
+      date: descDate(p.date),
+      time: rowById.get(p.id as number)?.time || "",
+      merchant: p.merchant,
+      amount: p.amount,
+      currency: p.currency || "KRW",
+      category: p.category,
+      description: p.description || "",
+    }));
+  function checkIssues() {
+    const list: CheckRow[] = finalPayload.map((p) => {
+      const at = p.id !== undefined ? placeById.get(p.id) : undefined;
+      const m = at && receiptMatch ? receiptMatch[at.group] : null;
+      return {
+        ...payOf(p),
+        merchant: p.merchant,
+        category: p.category,
+        description: p.description || "",
+        approval: p.approval,
+        classified: VALID_CATEGORIES.has(p.category),
+        receipt: !m || !at ? null : !m.rowHalves[at.index] ? "missing" : m.rowByName[at.index] ? "check" : "ok",
+        plain: !/\b(with|for)\b/i.test(p.description || ""),
+      };
+    });
+    const iso = (d: string) => descDate(d).replace(/\./g, "-");
+    let [from, to] = [iso(monthInfo.from), iso(monthInfo.to)];
+    if (monthOnly) [from, to] = [`${monthOnly.replace(".", "-")}-01`, `${monthOnly.replace(".", "-")}-31`];
+    return ruleIssues(list, recItems, { from, to }).filter((x) => !checkOk.includes(x.key));
+  }
+  const nowSig = new Set(editable.map(rowSig));
+  // 고쳤거나 뺀 줄, 괜찮다고 한 줄은 목록에서 사라진다
+  const aiLeft = (list: AiIssue[]) => list.filter((x) => nowSig.has(x.key) && !checkOk.includes(x.key));
+  async function startCheck() {
+    const run = ++checkRun.current;
+    const proceed = () => {
+      checkRun.current++;
+      setCheck(null);
+      onDownloadClick();
+    };
+    const clean = checkIssues().length === 0;
+    const sig = editable.map(rowSig).join("\n") + recItems.map((x) => x.id).join();
+    const show = (ai: "done" | "failed", issues: AiIssue[]) =>
+      clean && aiLeft(issues).length === 0 ? proceed() : setCheck({ ai, issues });
+    if (editable.length === 0) return show("done", []);
+    if (aiChecked.current?.sig === sig) return show("done", aiChecked.current.issues);
+    setCheck({ ai: "loading", issues: [] });
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 40_000);
+    try {
+      const res = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rows: aiRowsOf(),
+          notes: recItems.filter((x) => !x.unsure).map((x) => ({ date: x.date, text: x.text, amount: x.amount })),
+        }),
+        signal: stop.signal,
+      });
+      const data = await readJsonSafe(res);
+      if (!res.ok) throw new Error(data.error);
+      const issues: AiIssue[] = (data.issues || []).map(
+        (x: { i: number; reason: string; category: string; description: string }) => ({
+          key: rowSig(editable[x.i]),
+          id: editable[x.i].id as number,
+          title: rowTitle(editable[x.i]),
+          reason: x.reason,
+          category: x.category,
+          description: x.description,
+        }),
+      );
+      aiChecked.current = { sig, issues };
+      if (run === checkRun.current) show("done", issues);
+    } catch {
+      if (run === checkRun.current) show("failed", []); // AI 가 안 되어도 다운로드는 막지 않는다
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function closeCheck() {
+    checkRun.current++;
+    setCheck(null);
+  }
+  function seeRow(id: number) {
+    closeCheck();
+    if (receiptMatch) showReceipt(id);
+    setTimeout(() => {
+      const el = document.getElementById(`pay-${id}`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.animate([{ background: T.warningBg }, { background: "transparent" }], 2500);
+    }, 50);
+  }
+  function applyEdits(list: { id: number; category: string; description: string; remove?: boolean }[]) {
+    for (const x of list) if (x.category) setRowsCategory([x.id], x.category);
+    setDescEdits((prev) => ({ ...prev, ...Object.fromEntries(list.filter((x) => x.description).map((x) => [x.id, x.description])) }));
+    const gone = list.filter((x) => x.remove).map((x) => x.id);
+    if (gone.length > 0) setRemovedIds((prev) => [...prev, ...gone]);
+  }
+  async function askEdit(request: string): Promise<{ changes: TextChange[]; message: string }> {
+    const target = editable;
+    const res = await fetch("/api/edit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rows: aiRowsOf(), request }),
+    });
+    const data = await readJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
+    const changes = (data.changes || []).map(
+      (x: { i: number; description: string; category: string; remove: boolean }): TextChange => {
+        const p = target[x.i];
+        const description = x.description && !x.remove ? withRowDate(x.description, p.date) : "";
+        const category = x.remove ? "" : x.category;
+        const ko = (c: string) => CATEGORY_KO[c as Category] || c;
+        return {
+          id: p.id as number,
+          title: rowTitle(p),
+          description: description === p.description ? "" : description,
+          category,
+          remove: x.remove,
+          lines: [
+            ...(category ? [{ label: "분류", before: ko(p.category), after: ko(category) }] : []),
+            ...(description && description !== p.description
+              ? [{ label: "Description", before: p.description || "", after: description }]
+              : []),
+          ],
+        };
+      },
+    );
+    return { changes: changes.filter((x: TextChange) => x.remove || x.lines.length > 0), message: data.message || "" };
+  }
+  function applyTextEdits(list: TextChange[]) {
+    const ids = list.map((x) => x.id);
+    setUndoEdit({
+      ids,
+      desc: Object.fromEntries(ids.filter((i) => descEdits[i] !== undefined).map((i) => [i, descEdits[i]])),
+      cats: Object.fromEntries(list.filter((x) => x.category).map((x) => [x.id, rowById.get(x.id)?.category || ""])),
+      removed: list.filter((x) => x.remove).map((x) => x.id),
+    });
+    applyEdits(list);
+  }
+  function undoTextEdits() {
+    if (!undoEdit) return;
+    setDescEdits((prev) => {
+      const next = { ...prev };
+      for (const i of undoEdit.ids) {
+        if (undoEdit.desc[i] === undefined) delete next[i];
+        else next[i] = undoEdit.desc[i];
+      }
+      return next;
+    });
+    for (const [i, c] of Object.entries(undoEdit.cats)) setRowsCategory([Number(i)], c);
+    setRemovedIds((prev) => prev.filter((i) => !undoEdit.removed.includes(i)));
+    setUndoEdit(null);
+  }
+
   // 영어 변환 중이거나 남은 항목이 하나도 없으면 다운로드를 잠깐 막는다.
   const cannotDownload =
     downloading || receiptLoading || calTranslating || descBusy !== null || finalPayload.length + phoneRows.length + extraTravelRows.length === 0;
@@ -1535,12 +1989,219 @@ export default function Home() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // 최종 검토 오른쪽(좁은 화면에서는 위쪽)의 영수증 미리보기 칸
-  function renderPreviewPanel(compact: boolean) {
+  function showReceipt(id: number) {
+    setPreviewId(id);
+    setSide("receipt");
+  }
+  const calendarForm = (
+    <div>
+      <div style={{ ...phoneHead, fontSize: 12.5, fontWeight: 400, color: T.textMuted }}>
+        <span>ID·비밀번호 받는 방법</span>
+        <InfoTip label="iSungrow 캘린더 연결 설명">
+          <div>
+            결제 시간과 가까운 일정이 각 줄에 <b>📅 후보</b>로 나오고, 고르면 Description이{" "}
+            <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면
+            자동으로 채워요.
+          </div>
+          <div style={calTipHead}>ID·비밀번호 받는 방법 (iSungrow)</div>
+          <ol style={calSteps}>
+            <li><b>Calendar</b> 탭으로 이동</li>
+            <li>좌측 하단 <b>캘린더 설정</b> 클릭</li>
+            <li><b>동기화</b> 탭 선택</li>
+            <li><b>다른 캘린더로 동기화</b> 선택</li>
+            <li>
+              사용 중인 기기를 <b>Windows</b>로 선택하고 <b>CalDAV 계정 가져오기</b> 클릭
+            </li>
+            <li>뜨는 <b>ID</b>와 <b>비밀번호</b>를 복사해 아래 칸에 붙여넣기</li>
+          </ol>
+          <ul style={calNotes}>
+            <li>값은 가져올 때마다 바뀌고 사람마다 달라요. 로그인에 실패하면 다시 가져와 주세요.</li>
+            <li>비밀번호는 저장하지 않고, 일정은 읽기만 해요.</li>
+            <li>한글·중국어 일정 제목·장소는 영어로 바꾸기 위해 자동으로 OpenAI에 전송돼요.</li>
+          </ul>
+        </InfoTip>
+        <span style={labBadge}>실험실</span>
+      </div>
+      <div style={calBody} />
+      {!calEvents ? (
+        <form
+          style={calForm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (calUser.trim() && calPass.trim() && !calLoading) loadCalendar();
+          }}
+        >
+          <span style={calServer}>calendar.dingtalk.com</span>
+          <input
+            style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
+            placeholder="ID"
+            autoComplete="off"
+            value={calUser}
+            onChange={(e) => setCalUser(e.target.value)}
+          />
+          <input
+            style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
+            type="password"
+            placeholder="비밀번호"
+            autoComplete="new-password"
+            value={calPass}
+            onChange={(e) => setCalPass(e.target.value)}
+          />
+          <button
+            type="submit"
+            style={calUser.trim() && calPass.trim() && !calLoading ? calBtn : calBtnOff}
+            disabled={!calUser.trim() || !calPass.trim() || calLoading}
+          >
+            {calLoading ? "불러오는 중…" : "일정 불러오기"}
+          </button>
+        </form>
+      ) : (
+        (() => {
+          const all = [...finalExpense, ...finalTravel];
+          const hit = all.filter((p) => calCandidates(p).length > 0).length;
+          const foreign = calForeignTexts(all);
+          return (
+            <div style={calDone}>
+              <div style={calDoneRow}>
+                <span>
+                  ✅ {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
+                  <b>{fmt(hit)}건</b>
+                </span>
+                <button
+                  type="button"
+                  style={calLink}
+                  onClick={() => {
+                    setCalEvents(null);
+                    setCalPick((prev) =>
+                      Object.fromEntries(Object.entries(prev).filter(([, k]) => k === "" || k.startsWith("rec:"))),
+                    );
+                  }}
+                >
+                  연결 끊기
+                </button>
+              </div>
+              {calEvents.length === 0 && calSource && (
+                <div style={calErr}>
+                  결제 날짜에 해당하는 일정을 찾지 못했어요. (캘린더 {fmt(calSource.calendars)}개, 받은 일정{" "}
+                  {fmt(calSource.received)}건)
+                </div>
+              )}
+              {calTranslating && <div style={descNote}>한글·중국어 일정을 영어로 바꾸는 중…</div>}
+              {!calTranslating && foreign.length > 0 && (
+                <div style={calForeign}>
+                  영어로 바꾸지 못한 일정 글자가 {fmt(foreign.length)}개 있어요.
+                  <button type="button" style={calBtn} onClick={() => translateCalendar(foreign)}>
+                    다시 시도
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()
+      )}
+      {calError && <div style={calErr}>{calError}</div>}
+    </div>
+  );
+  // 오른쪽 칸(좁은 화면에서는 위쪽): [영수증] [내 기록] 탭
+  const sideNow = side ?? (receiptMatch ? "receipt" : narrow ? "closed" : "records");
+  function renderSide(compact: boolean) {
+    const focusCal = recFocus ? calById.get(recFocus) : undefined;
+    const reading = recFiles.some((f) => f.status === "reading");
+    const fresh = recNew
+      ? finalPayload.filter((p) => suggestions(p).some((c) => c.rec && fileOf(c.rec)?.id === recNew)).length
+      : 0;
+    const offers: ImportOffer[] = [];
+    const legs = driveLeft.reduce((n, g) => n + g.legs.length, 0);
+    if (legs > 0)
+      offers.push({
+        key: "drive",
+        text: (
+          <>
+            🚗 자차 이동 <b>{fmt(legs)}건</b>(출장 {fmt(driveLeft.length)}건)을 찾았어요
+          </>
+        ),
+        onOpen: openDriveImport,
+      });
+    const days = tripRows.filter((x) => !x.off).length;
+    if (days > 0)
+      offers.push({
+        key: "trip",
+        text: (
+          <>
+            🗓️ 출장으로 보이는 날짜 <b>{fmt(days)}건</b>을 찾았어요
+          </>
+        ),
+        onOpen: () => setRecImport("trip"),
+      });
+    const tab = (key: "receipt" | "records", label: string) => (
+      <button
+        type="button"
+        role="tab"
+        aria-selected={sideNow === key}
+        style={sideNow === key ? sideTabOn : sideTab}
+        // 좁은 화면에서는 한 번 더 누르면 접혀서 결제 목록이 넓게 보인다
+        onClick={() => setSide(compact && sideNow === key ? "closed" : key)}
+      >
+        {label}
+        {compact && (sideNow === key ? " ▴" : " ▾")}
+      </button>
+    );
+    return (
+      <div style={compact ? previewPanelCompact : previewPanel}>
+        <div role="tablist" style={sideTabs}>
+          {tab("receipt", "🧾 영수증")}
+          {tab("records", `📥 내 기록 넣기${recFiles.length ? ` (${recFiles.length})` : ""}${reading ? " …" : ""}`)}
+        </div>
+        {sideNow === "receipt" &&
+          (receiptMatch ? (
+            renderPreview(compact)
+          ) : (
+            <div style={previewEmpty}>{receiptLoading ? "영수증을 분석하는 중…" : "올린 영수증이 없어요"}</div>
+          ))}
+        {/* 적던 글과 접고 편 상태가 남도록 탭을 바꿔도 없애지 않는다 */}
+        <div
+          style={{
+            ...(compact ? { ...previewBodyCompact, maxHeight: 280 } : previewBody),
+            ...(sideNow === "records" ? null : { display: "none" }),
+          }}
+        >
+          <RecordsPanel
+            files={recFiles}
+            focus={recFocus?.startsWith("rec:") ? recFocus.slice(4) : null}
+            notice={
+              [
+                recMsg,
+                recNew &&
+                  (fresh > 0
+                    ? `새 추천이 결제 ${fmt(fresh)}건에 생겼어요. 왼쪽 목록에서 '새' 표시를 확인해 주세요.`
+                    : "방금 넣은 자료에서 결제와 맞는 기록은 찾지 못했어요."),
+              ]
+                .filter(Boolean)
+                .join(" ") || null
+            }
+            offers={offers}
+            calendar={calendarForm}
+            calendarOn={!!calEvents}
+            calendarFocus={
+              focusCal
+                ? `${focusCal.start}${focusCal.allDay ? " (종일)" : ` ~ ${focusCal.end.slice(11)}`} · ${focusCal.title}${focusCal.location ? ` · ${focusCal.location}` : ""}`
+                : null
+            }
+            onFiles={addRecordFiles}
+            onText={(t) => void addRecord(t)}
+            onRemove={removeRecord}
+            onAsReceipt={recordAsReceipt}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  function renderPreview(compact: boolean) {
     const row = previewId !== null ? finalPayload.find((p) => p.id === previewId) : undefined;
     const at = previewId !== null ? placeById.get(previewId) : undefined;
     return (
-      <div style={compact ? previewPanelCompact : previewPanel}>
+      <>
         <div style={previewHead}>
           {row ? (
             <>
@@ -1576,7 +2237,7 @@ export default function Home() {
             </div>
           )}
         </div>
-      </div>
+      </>
     );
   }
 
@@ -1592,7 +2253,7 @@ export default function Home() {
   function renderDescLine(p: Payload) {
     const id = p.id as number;
     const value = descFor(p);
-    const cands = calCandidates(p);
+    const cands = suggestions(p);
     return (
       <div style={descWrap}>
         {descOpen === id ? (
@@ -1638,8 +2299,10 @@ export default function Home() {
         )}
         {descBusy === id && <div style={descNote}>영어로 바꾸는 중…</div>}
         {descBusy !== id && value && !isEnglish(value) && <div style={descWarn}>⚠️ 영어로 고쳐 주세요</div>}
-        {calPick[id] === undefined && descEdits[id] === undefined && autoPick(p) && (
-          <div style={calAutoNote}>📅 일정으로 자동 채웠어요. 아니면 파란 일정을 눌러 해제하세요.</div>
+        {calPick[id] === undefined && descEdits[id] === undefined && pickedKey(p) && (
+          <div style={calAutoNote}>
+            {recAuto.has(id) ? "📄 내 기록으로" : "📅 일정으로"} 자동 채웠어요. 아니면 파란 문장을 눌러 해제하세요.
+          </div>
         )}
         {rememberedFor(descMemory, p.merchant)
           .filter((t) => withRowDate(t, p.date) !== value)
@@ -1669,32 +2332,58 @@ export default function Home() {
             </div>
           ))}
         {cands.length > 0 && (
-          <div style={calChips}>
-            {cands.map((e) => {
-              const k = calKey(e);
-              const on = pickedKey(p) === k && descEdits[id] === undefined;
+          <div style={{ marginTop: 5, display: "grid", gap: 4 }}>
+            {cands.map((c) => {
+              const on = pickedKey(p) === c.key && descEdits[id] === undefined;
+              const f = c.rec && fileOf(c.rec);
               return (
-                <button
-                  key={k}
-                  type="button"
-                  style={on ? calChipOn : calChip}
-                  title={e.location ? `장소: ${e.location}` : undefined}
-                  onClick={() => {
-                    setDescEdits((prev) => {
-                      const next = { ...prev };
-                      delete next[id];
-                      return next;
-                    });
-                    setCalPick((prev) => {
-                      const next = { ...prev };
-                      next[id] = on ? "" : k; // ""은 자동 채움도 끈 상태
-                      return next;
-                    });
-                  }}
-                >
-                  {on ? "✓ " : "📅 "}
-                  {e.allDay ? "종일" : e.start.slice(11)} {e.title || "(제목 없음)"}
-                </button>
+                <div key={c.key} style={sugRow}>
+                  <button
+                    type="button"
+                    style={on ? sugOn : sugText}
+                    title={on ? "눌러서 해제" : "눌러서 이 문장 쓰기"}
+                    onClick={() => {
+                      setDescEdits((prev) => {
+                        const next = { ...prev };
+                        delete next[id];
+                        return next;
+                      });
+                      setDescVariant((prev) => ({ ...prev, [id]: 0 }));
+                      // ""은 자동 채움도 끈 상태
+                      setCalPick((prev) => ({ ...prev, [id]: on ? "" : c.key }));
+                    }}
+                  >
+                    {on ? "✓ " : ""}
+                    {c.text}
+                  </button>
+                  {f && f.id === recNew && <span style={sugNew}>새</span>}
+                  {c.rec && f && (
+                    <button
+                      type="button"
+                      style={sugSource}
+                      title="원문 보기"
+                      onClick={() => {
+                        setSide("records");
+                        setRecFocus(c.key);
+                      }}
+                    >
+                      📄 {f.name}
+                    </button>
+                  )}
+                  {c.cal && (
+                    <button
+                      type="button"
+                      style={sugSource}
+                      title={`${c.cal.title}${c.cal.location ? ` · ${c.cal.location}` : ""}`}
+                      onClick={() => {
+                        setSide("records");
+                        setRecFocus(calKey(c.cal as CalEvent));
+                      }}
+                    >
+                      📅 {c.cal.allDay ? "종일" : c.cal.start.slice(11)} {c.cal.title || "iSungrow"}
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1728,13 +2417,14 @@ export default function Home() {
           return (
             <div
               key={p.id !== undefined ? "r" + p.id : "o" + i}
+              id={p.id !== undefined ? `pay-${p.id}` : undefined}
               style={{
                 ...(unclassified ? finalRowWarn : finalRow),
                 ...(otherMonth && !unclassified ? finalRowOtherMonth : null),
                 ...(clickable ? { cursor: "pointer" } : null),
                 ...(selected ? finalRowSelected : null),
               }}
-              onClick={clickable ? () => setPreviewId(p.id as number) : undefined}
+              onClick={clickable ? () => showReceipt(p.id as number) : undefined}
             >
               <div style={finalRowTop}>
                 <span style={finalIdx}>{i + 1}</span>
@@ -1805,7 +2495,7 @@ export default function Home() {
           ...(receiptMatch ? { cursor: "pointer" } : null),
           ...(selected ? reviewItemSelected : null),
         }}
-        onClick={receiptMatch ? () => setPreviewId(r.id) : undefined}
+        onClick={receiptMatch ? () => showReceipt(r.id) : undefined}
       >
         <div style={reviewInfo}>
           <div style={reviewMerchant}>{r.merchant || "(가맹점명 없음)"}</div>
@@ -1922,7 +2612,7 @@ export default function Home() {
       <div style={tiny ? { ...card, padding: 20 } : card}>
         <header style={headerRow}>
           <h1 style={{ margin: 0 }} aria-label="Expense Tool">
-            <Logo mark={false} />
+            <Logo />
           </h1>
           <div style={{ position: "relative" }}>
             <button
@@ -2003,9 +2693,6 @@ export default function Home() {
           </div>
         )}
 
-        <p style={uploadHint}>
-          카드 승인내역 엑셀이나 영수증 PDF를 올려 주세요.
-        </p>
         <label
           style={dragOver ? dropActive : drop}
           onDragOver={(e) => {
@@ -2026,7 +2713,12 @@ export default function Home() {
             }}
             style={hiddenInput}
           />
-          <span style={dropText}>드래그 & 드롭</span>
+          <span style={{ textAlign: "center" }}>
+            <span style={dropText}>카드 승인내역이나 영수증을 여기에 놓으세요</span>
+            <span style={{ display: "block", marginTop: 6, fontSize: 13, color: T.textMuted }}>
+              또는 눌러서 파일 고르기 · 엑셀, PDF, 사진
+            </span>
+          </span>
         </label>
         {(files.length > 0 || receiptFiles.length > 0) && (
           <div style={fileList}>
@@ -2239,14 +2931,31 @@ export default function Home() {
       {finalOpen && rows && (
         // 바깥을 눌러도 닫히지 않는다(작업 중 실수로 닫히면 처음부터 다시 해야 하므로).
         // 닫으려면 창 안의 "닫기" 버튼을 쓴다.
-        <div style={overlay}>
+        <div
+          style={overlay}
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            setRecDrop(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setRecDrop(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setRecDrop(false);
+            addRecordFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
           <div
             style={{
               ...modal,
-              maxWidth: receiptMatch && !narrow ? 1080 : 640,
+              position: "relative",
+              ...(narrow ? null : { maxWidth: 1280, height: "90vh", maxHeight: "90vh" }),
             }}
             onClick={(e) => e.stopPropagation()}
           >
+            {recDrop && <div style={dropCover}>📥 여기에 놓으면 &lsquo;내 기록&rsquo;에 넣어요</div>}
             <h2 style={modalTitle}>검토</h2>
             <p style={modalSub}>
               확인 필요 항목을 정리하고 전체 목록을 확인해 주세요. 아래 내용 그대로 엑셀이 만들어져요.
@@ -2255,13 +2964,14 @@ export default function Home() {
 
             <div
               style={
-                receiptMatch && !narrow
+                !narrow
                   ? finalBodyTwoCol
                   : { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }
               }
             >
-            {receiptMatch && narrow && renderPreviewPanel(true)}
+            {narrow && renderSide(true)}
             <div style={reviewList}>
+              <EditByText ask={askEdit} onApply={applyTextEdits} onUndo={undoEdit ? undoTextEdits : null} />
               <div style={finalSummary}>
                 <div>
                   🧾 Expense {fmt(finalExpense.length)}건 ·{" "}
@@ -2609,113 +3319,6 @@ export default function Home() {
               {aiRows.map((r) => renderCategoryItem(r))}
                 </div>
               )}
-              <div style={phoneBox}>
-                <div style={phoneHead}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src="/isungrow.png" alt="" width={18} height={18} style={isgIcon} />
-                  <span>iSungrow 캘린더 연결</span>
-                  <InfoTip label="iSungrow 캘린더 연결 설명">
-                    <div>
-                      결제 시간과 가까운 일정이 각 줄에 <b>📅 후보</b>로 나오고, 고르면 Description이{" "}
-                      <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면
-                      자동으로 채워요.
-                    </div>
-                    <div style={calTipHead}>ID·비밀번호 받는 방법 (iSungrow)</div>
-                    <ol style={calSteps}>
-                      <li><b>Calendar</b> 탭으로 이동</li>
-                      <li>좌측 하단 <b>캘린더 설정</b> 클릭</li>
-                      <li><b>동기화</b> 탭 선택</li>
-                      <li><b>다른 캘린더로 동기화</b> 선택</li>
-                      <li>
-                        사용 중인 기기를 <b>Windows</b>로 선택하고 <b>CalDAV 계정 가져오기</b> 클릭
-                      </li>
-                      <li>뜨는 <b>ID</b>와 <b>비밀번호</b>를 복사해 아래 칸에 붙여넣기</li>
-                    </ol>
-                    <ul style={calNotes}>
-                      <li>값은 가져올 때마다 바뀌고 사람마다 달라요. 로그인에 실패하면 다시 가져와 주세요.</li>
-                      <li>비밀번호는 저장하지 않고, 일정은 읽기만 해요.</li>
-                      <li>한글·중국어 일정 제목·장소는 영어로 바꾸기 위해 자동으로 OpenAI에 전송돼요.</li>
-                    </ul>
-                  </InfoTip>
-                  <span style={labBadge}>실험실</span>
-                </div>
-                <div style={calBody} />
-                {!calEvents ? (
-                  <form
-                    style={calForm}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (calUser.trim() && calPass.trim() && !calLoading) loadCalendar();
-                    }}
-                  >
-                    <span style={calServer}>calendar.dingtalk.com</span>
-                    <input
-                      style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
-                      placeholder="ID"
-                      autoComplete="off"
-                      value={calUser}
-                      onChange={(e) => setCalUser(e.target.value)}
-                    />
-                    <input
-                      style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
-                      type="password"
-                      placeholder="비밀번호"
-                      autoComplete="new-password"
-                      value={calPass}
-                      onChange={(e) => setCalPass(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      style={calUser.trim() && calPass.trim() && !calLoading ? calBtn : calBtnOff}
-                      disabled={!calUser.trim() || !calPass.trim() || calLoading}
-                    >
-                      {calLoading ? "불러오는 중…" : "일정 불러오기"}
-                    </button>
-                  </form>
-                ) : (
-                  (() => {
-                    const all = [...finalExpense, ...finalTravel];
-                    const hit = all.filter((p) => calCandidates(p).length > 0).length;
-                    const foreign = calForeignTexts(all);
-                    return (
-                      <div style={calDone}>
-                        <div style={calDoneRow}>
-                          <span>
-                            ✅ {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
-                            <b>{fmt(hit)}건</b>
-                          </span>
-                          <button
-                            type="button"
-                            style={calLink}
-                            onClick={() => {
-                              setCalEvents(null);
-                              setCalPick({});
-                            }}
-                          >
-                            연결 끊기
-                          </button>
-                        </div>
-                        {calEvents.length === 0 && calSource && (
-                          <div style={calErr}>
-                            결제 날짜에 해당하는 일정을 찾지 못했어요. (캘린더 {fmt(calSource.calendars)}개, 받은 일정{" "}
-                            {fmt(calSource.received)}건)
-                          </div>
-                        )}
-                        {calTranslating && <div style={descNote}>한글·중국어 일정을 영어로 바꾸는 중…</div>}
-                        {!calTranslating && foreign.length > 0 && (
-                          <div style={calForeign}>
-                            영어로 바꾸지 못한 일정 글자가 {fmt(foreign.length)}개 있어요.
-                            <button type="button" style={calBtn} onClick={() => translateCalendar(foreign)}>
-                              다시 시도
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()
-                )}
-                {calError && <div style={calErr}>{calError}</div>}
-              </div>
               {renderFinalSection(
                 "Expense",
                 finalExpense,
@@ -2910,7 +3513,7 @@ export default function Home() {
                 </div>
               }
             </div>
-            {receiptMatch && !narrow && renderPreviewPanel(false)}
+            {!narrow && renderSide(false)}
             </div>
 
             <div style={{ ...modalActions, flexWrap: "wrap", alignItems: "center" }}>
@@ -2943,7 +3546,7 @@ export default function Home() {
                 type="button"
                 style={cannotDownload ? primaryBtnDisabled : primaryBtn}
                 disabled={cannotDownload}
-                onClick={onDownloadClick}
+                onClick={startCheck}
               >
                 {mode !== "excel" && receiptFiles.length > 0
                   ? "확인 완료 · 다운로드 (엑셀 2 + 영수증 PDF 2)"
@@ -2954,6 +3557,30 @@ export default function Home() {
             </div>
           </div>
         </div>
+      )}
+
+      {finalOpen && check && (
+        <CheckDialog
+          issues={checkIssues()}
+          ai={check.ai}
+          aiIssues={aiLeft(check.issues)}
+          onSee={seeRow}
+          onFix={(x) =>
+            applyEdits([
+              {
+                id: x.id,
+                category: x.category,
+                description: x.description ? withRowDate(x.description, rowById.get(x.id)?.date) : "",
+              },
+            ])
+          }
+          onDismiss={(key) => setCheckOk((prev) => [...prev, key])}
+          onDownload={() => {
+            closeCheck();
+            onDownloadClick();
+          }}
+          onClose={closeCheck}
+        />
       )}
 
       {tripOpen && (
@@ -2975,6 +3602,31 @@ export default function Home() {
           name={carName}
           setName={setCarName}
           onClose={() => setCarOpen(false)}
+          status={carStatus}
+        />
+      )}
+
+      {recImport === "drive" && (
+        <RecordImportDialog
+          title="🚗 자차 이동 넣기"
+          intro="이어지는 이동은 출장 하나로 묶었어요. 거리는 자료에 적힌 값을 쓰고, 단가는 출장 출발일의 휘발유 가격으로 정해요."
+          rows={driveRows}
+          defaultMonths={[(monthOnly || monthInfo.main).replace(".", "-")]}
+          onConfirm={importDrives}
+          onClose={() => setRecImport(null)}
+        />
+      )}
+      {recImport === "trip" && (
+        <RecordImportDialog
+          title="🗓️ 출장 날짜 넣기"
+          intro="승인된 국내 출장만 골라 주세요. 하루 60,000원으로 계산해 Travel 엑셀에 한 줄로 들어가요."
+          rows={tripRows}
+          defaultMonths={[(monthOnly || monthInfo.main).replace(".", "-")]}
+          onConfirm={(ids) => {
+            setTrips((prev) => [...prev, ...ids.map((x) => ({ start: x.split("|")[0], end: x.split("|")[1] }))]);
+            setRecImport(null);
+          }}
+          onClose={() => setRecImport(null)}
         />
       )}
 
@@ -3087,12 +3739,6 @@ const navBtn: CSSProperties = {
   borderRadius: 8,
   textDecoration: "none",
   fontWeight: 600,
-};
-const uploadHint: CSSProperties = {
-  margin: "0 0 10px",
-  fontSize: 13.5,
-  color: T.textSub,
-  lineHeight: 1.55,
 };
 const dropText: CSSProperties = { fontSize: 15, fontWeight: 600, color: T.textMuted };
 const drop: CSSProperties = {
@@ -3499,7 +4145,69 @@ const descInput: CSSProperties = {
   fontSize: 12.5,
 };
 const descWarn: CSSProperties = { fontSize: 11.5, color: T.warningText, fontWeight: 600, marginTop: 3 };
-const calChips: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 5, marginTop: 5 };
+const sugRow: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 };
+const sugText: CSSProperties = {
+  fontSize: 12,
+  lineHeight: 1.4,
+  padding: "3px 9px",
+  borderRadius: 8,
+  border: `1px solid ${T.primaryBorder}`,
+  background: T.surface,
+  color: T.primary,
+  cursor: "pointer",
+  textAlign: "left",
+  maxWidth: "100%",
+  overflowWrap: "anywhere",
+};
+const sugOn: CSSProperties = { ...sugText, background: T.primary, color: T.surface, border: `1px solid ${T.primary}` };
+const sugNew: CSSProperties = {
+  fontSize: 10.5,
+  fontWeight: 700,
+  color: T.surface,
+  background: T.dangerStrong,
+  borderRadius: 6,
+  padding: "1px 5px",
+};
+const sugSource: CSSProperties = {
+  border: "none",
+  background: T.surfaceAlt,
+  borderRadius: 6,
+  padding: "2px 7px",
+  fontSize: 11.5,
+  color: T.textMuted,
+  cursor: "pointer",
+  maxWidth: 190,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+const sideTabs: CSSProperties = { display: "flex", borderBottom: `1px solid ${T.divider}`, background: T.surface, flexShrink: 0 };
+const sideTab: CSSProperties = {
+  flex: 1,
+  padding: "10px 6px",
+  border: "none",
+  borderBottom: "2px solid transparent",
+  background: "none",
+  fontSize: 13.5,
+  color: T.textMuted,
+  cursor: "pointer",
+};
+const sideTabOn: CSSProperties = { ...sideTab, color: T.primary, fontWeight: 700, borderBottom: `2px solid ${T.primary}` };
+const dropCover: CSSProperties = {
+  position: "absolute",
+  inset: 8,
+  zIndex: 20,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 12,
+  border: `3px dashed ${T.primary}`,
+  background: "rgba(238,243,253,0.93)",
+  color: T.primary,
+  fontSize: 18,
+  fontWeight: 700,
+  pointerEvents: "none",
+};
 const calChip: CSSProperties = {
   fontSize: 11.5,
   padding: "3px 8px",
@@ -3513,9 +4221,7 @@ const calChip: CSSProperties = {
   textOverflow: "ellipsis",
   whiteSpace: "nowrap",
 };
-const calChipOn: CSSProperties = { ...calChip, background: T.primary, color: T.surface, borderColor: T.primary };
 const calAutoNote: CSSProperties = { fontSize: 11.5, color: T.primary, fontWeight: 600, marginTop: 4 };
-const isgIcon: CSSProperties = { borderRadius: 4, flexShrink: 0 };
 const calTipHead: CSSProperties = { marginTop: 8, fontWeight: 700, color: T.text };
 const calBody: CSSProperties = { height: 10 };
 const calSteps: CSSProperties = { margin: "4px 0 8px", paddingLeft: 20 };

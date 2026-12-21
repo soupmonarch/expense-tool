@@ -7,10 +7,12 @@ import {
   OPINET_PAGE,
   TIER_START,
   evidenceMissing,
+  mapGap,
   missingOf,
   rateOf,
   tripAmount,
   tripKm,
+  withRoutes,
   type CarTrip,
   type Leg,
   type Place,
@@ -51,16 +53,61 @@ export default function CarAllowanceDialog({
   name,
   setName,
   onClose,
+  status = null,
 }: {
   trips: CarTrip[];
   setTrips: Dispatch<SetStateAction<CarTrip[]>>;
   name: EnglishName;
   setName: (n: EnglishName) => void;
   onClose: () => void;
+  status?: string | null; // 내 기록에서 넣은 출장의 장소·경로를 찾는 중
 }) {
   const [openId, setOpenId] = useState<string | null>(trips.find((t) => missingOf(t).length > 0)?.id ?? null);
   const total = trips.filter((t) => missingOf(t).length === 0).reduce((s, t) => s + tripAmount(t), 0);
   const unfinished = trips.filter((t) => missingOf(t).length > 0).length;
+
+  // 아직 지도 그림이 없는 구간 전부 (경로를 찾은 것만)
+  const waiting = trips.flatMap((t) =>
+    t.legs.flatMap((l, i) =>
+      l.routes && !l.image && hasXY(t.places[i]) && hasXY(t.places[i + 1])
+        ? [{ id: t.id, i, route: { from: t.places[i], to: t.places[i + 1], routes: l.routes, pick: l.pick ?? 0, at: l.at } }]
+        : [],
+    ),
+  );
+  const [bulk, setBulk] = useState<{ done: number; all: number } | null>(null);
+  const [bulkErr, setBulkErr] = useState<string | null>(null);
+  const bulkMap = useRef<KakaoMapHandle | null>(null);
+  async function captureEverything() {
+    const list = waiting;
+    setBulkErr(null);
+    setOpenId(null);
+    setBulk({ done: 0, all: list.length });
+    let cap: Awaited<ReturnType<typeof startCapture>> | null = null;
+    try {
+      await new Promise((res) => setTimeout(res, 150)); // 지도 칸이 화면에 생길 때까지
+      const el = bulkMap.current?.el();
+      if (!el) throw new Error("지도를 열지 못했어요. 다시 해 주세요.");
+      el.scrollIntoView({ block: "center" });
+      cap = await startCapture(el);
+      for (const [n, w] of list.entries()) {
+        await bulkMap.current!.show(w.route);
+        el.scrollIntoView({ block: "center" });
+        await new Promise((res) => setTimeout(res, 900));
+        const image = cap.shot();
+        setTrips((prev) =>
+          prev.map((t) =>
+            t.id === w.id ? { ...t, legs: t.legs.map((l, j) => (j === w.i ? { ...l, image, fromApi: true } : l)) } : t,
+          ),
+        );
+        setBulk({ done: n + 1, all: list.length });
+      }
+    } catch (e) {
+      setBulkErr((e as Error).message);
+    } finally {
+      cap?.stop();
+      setBulk(null);
+    }
+  }
 
   function add() {
     const t = newTrip();
@@ -103,7 +150,40 @@ export default function CarAllowanceDialog({
           </div>
         </Field>
 
+        {status && <div style={{ ...S.hint, color: T.primary }}>🔎 {status}</div>}
+        {MAP_KEY && canCapture() && (bulk || (trips.length > 1 && waiting.length > 0)) && (
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              style={{ ...S.primary, width: "100%" }}
+              disabled={!!bulk || !!status}
+              onClick={captureEverything}
+            >
+              {bulk
+                ? `지도를 찍는 중… ${bulk.done}/${bulk.all} (화면을 그대로 두세요)`
+                : `📸 모든 출장의 지도 ${waiting.length}장 한 번에 찍기`}
+            </button>
+            {!bulk && (
+              <div style={S.hint}>
+                장소가 맞는지 먼저 확인해 주세요. 화면 공유를 물으면 <b>이 탭</b>을 허용하면 돼요.
+              </div>
+            )}
+            {bulk && (
+              <div style={{ marginTop: 10 }}>
+                <KakaoMap ref={bulkMap} route={null} />
+              </div>
+            )}
+          </div>
+        )}
+        {bulkErr && (
+          <div role="alert" style={S.error}>
+            {bulkErr}
+          </div>
+        )}
+
         {trips.map((t, i) => {
+          const lost = t.src ? t.places.filter((p) => p.name && !hasXY(p)).length : 0;
+          const gaps = t.legs.filter((l) => mapGap(l) !== null).length;
           const miss = missingOf(t);
           const ev = evidenceMissing(t);
           const open = openId === t.id;
@@ -128,6 +208,16 @@ export default function CarAllowanceDialog({
                         ? `증빙이 빠졌어요: ${ev.join(", ")}`
                         : "✅ 다 적었어요"}
                   </div>
+                  {!status && lost > 0 && (
+                    <div style={{ fontSize: 12, marginTop: 2, color: T.warningText }}>
+                      지도에서 못 찾은 장소가 {lost}곳 있어요. 열어서 직접 골라 주세요.
+                    </div>
+                  )}
+                  {gaps > 0 && (
+                    <div style={{ fontSize: 12, marginTop: 2, color: T.warningText }}>
+                      지도 거리와 많이 다른 구간이 {gaps}개 있어요. 장소가 맞는지 확인해 주세요.
+                    </div>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -214,13 +304,7 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
         ...x,
         legs: x.legs.map((l, i) =>
           !l.routes && samePlace(x.places[i], a) && samePlace(x.places[i + 1], b)
-            ? {
-                ...l, // 이미 적은 거리와 그림은 그대로 둔다
-                meters: l.meters ?? r.routes[0]?.meters ?? 0,
-                routes: r.routes,
-                pick: Math.max(0, r.routes.findIndex((o: { meters: number }) => o.meters === l.meters)),
-                at: r.at,
-              }
+            ? withRoutes(l, r)
             : l,
         ),
       }));
@@ -239,7 +323,10 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
   function changePlaces(places: Place[]) {
     const legs = places.slice(1).map((to, i) => {
       const k = t.legs.findIndex((_, j) => samePlace(t.places[j], places[i]) && samePlace(t.places[j + 1], to));
-      return k >= 0 && to.name && places[i].name ? t.legs[k] : emptyLeg();
+      if (k >= 0 && to.name && places[i].name) return t.legs[k];
+      // 장소만 바로잡은 것이면 승인받은 자료의 거리는 그대로 둔다
+      const doc = places.length === t.places.length ? t.legs[i].docMeters : undefined;
+      return doc !== undefined ? { meters: doc, docMeters: doc } : emptyLeg();
     });
     set({ places, legs });
     setShown(null);
@@ -275,7 +362,7 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
   const pickRoute = (i: number, pick: number) =>
     setLeg(i, (l) =>
       l.routes?.[pick] && pick !== l.pick
-        ? { ...l, pick, meters: l.routes[pick].meters, ...(l.fromApi ? { image: undefined, fromApi: false } : {}) }
+        ? { ...l, pick, meters: l.docMeters ?? l.routes[pick].meters, ...(l.fromApi ? { image: undefined, fromApi: false } : {}) }
         : l,
     );
   const drawable = t.legs.map((_, i) => i).filter((i) => routeOf(i));
@@ -429,7 +516,11 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
       {current !== null && (
         <Field label={`3. 지도 — ${t.places[current].name} → ${t.places[current + 1].name}`}>
           <KakaoMap ref={map} route={routeOf(current)} onPick={(n) => busy === null && pickRoute(current, n)} />
-          <div style={S.hint}>실제로 다닌 경로를 누르면 그 거리로 계산해요. 시간은 지금 교통 상황 기준이에요.</div>
+          <div style={S.hint}>{t.legs[current].docMeters !== undefined
+              ? "거리는 넣은 자료에 적힌 값으로 계산해요. 경로를 누르면 지도 그림만 바뀌어요."
+              : "실제로 다닌 경로를 누르면 그 거리로 계산해요."}{" "}
+            시간은 지금 교통 상황 기준이에요.
+          </div>
           {MAP_KEY && (
             <div style={{ marginTop: 8 }}>
               {canCapture() ? (

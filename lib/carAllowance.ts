@@ -30,6 +30,7 @@ export interface Leg {
   meters: number | null; // 지도에서 계산했거나 직접 적은 거리(m)
   routes?: RouteOption[]; // 추천 경로가 맨 앞
   pick?: number; // 고른 경로 (routes 의 순번)
+  docMeters?: number; // 승인받은 자료에 적힌 거리(m). 있으면 지도 거리 대신 이 값을 쓴다
   at?: string; // 경로를 찾은 때 "2026-12-15 13:40"
   image?: string; // 지도 캡처 (data URL)
   fromApi?: boolean; // 카카오맵 오픈 API 지도를 캡처한 것 (출처 표기용)
@@ -37,6 +38,7 @@ export interface Leg {
 
 export interface CarTrip {
   id: string;
+  src?: string; // '내 기록'에서 넣은 출장이면 그 출처 (두 번 넣지 않게)
   start: string; // YYYY-MM-DD
   end: string;
   purpose: string; // 영어
@@ -48,6 +50,24 @@ export interface CarTrip {
   priceManual?: boolean; // 직접 적은 가격
   mails: string[]; // 승인 메일 캡처
   fuelShots: string[]; // 오피넷 화면 캡처 (선택)
+}
+
+// 찾은 경로를 구간에 넣는다. 이미 적은 거리와 그림은 그대로 두고, 그 거리에 가장 가까운 경로를 고른다.
+export function withRoutes(l: Leg, r: { routes: RouteOption[]; at?: string }): Leg {
+  const want = l.docMeters ?? l.meters;
+  let pick = 0;
+  if (want !== null)
+    r.routes.forEach((o, i) => {
+      if (Math.abs(o.meters - want) < Math.abs(r.routes[pick].meters - want)) pick = i;
+    });
+  return { ...l, meters: l.meters ?? r.routes[0]?.meters ?? 0, routes: r.routes, pick, at: r.at };
+}
+
+// 자료에 적힌 거리와 지도 거리의 차이가 크면 지도 거리(m), 아니면 null
+export function mapGap(l: Leg): number | null {
+  const m = l.routes?.[l.pick ?? 0]?.meters;
+  if (l.docMeters === undefined || m === undefined) return null;
+  return Math.abs(m - l.docMeters) > Math.max(5000, l.docMeters * 0.1) ? m : null;
 }
 
 export const legKm = (leg: Leg): number => Math.floor((leg.meters || 0) / 1000);

@@ -3,7 +3,7 @@
 // Car Allowance 창의 작은 부품들: 장소 찾기, 구간 거리, 그림 붙여 넣기
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { T } from "@/lib/theme";
-import { legKm, type Leg, type Place } from "@/lib/carAllowance";
+import { legKm, mapGap, type Leg, type Place } from "@/lib/carAllowance";
 import { shrinkImage } from "@/lib/mapCapture";
 import * as S from "./carAllowanceStyles";
 
@@ -172,6 +172,9 @@ export function LegRow({
       <span>
         km{leg.meters !== null && <b> → {legKm(leg)}km</b>}
         {leg.meters !== null && legKm(leg) === 0 && <span style={{ color: T.textMuted }}> (반영 안 함)</span>}
+        {mapGap(leg) !== null && (
+          <span style={{ color: T.warningText }}> ⚠️ 지도는 {kmText(mapGap(leg))}km</span>
+        )}
       </span>
       {canShow && (
         <button type="button" style={{ ...S.linkBtn, fontWeight: active ? 700 : 400 }} onClick={onShow}>

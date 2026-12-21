@@ -16,7 +16,14 @@ const xlDate = (d: string) => new Date(`${d}T00:00:00Z`);
 
 export function legLabel(i: number, from: string, to: string, leg: Leg): string {
   const m = leg.meters || 0;
-  const dist = m < 1000 ? `${m}m - not counted` : `${legKm(leg)}km`;
+  const map = leg.routes?.[leg.pick ?? 0]?.meters;
+  // 승인받은 자료의 거리를 쓰면 지도 그림의 거리와 다를 수 있으므로 함께 적는다
+  const dist =
+    m < 1000
+      ? `${m}m - not counted`
+      : leg.docMeters === m && map !== undefined && Math.floor(map / 1000) !== legKm(leg)
+        ? `${legKm(leg)}km as approved, map ${Math.floor(map / 1000)}km`
+        : `${legKm(leg)}km`;
   return `${i + 1}. ${from} -> ${to} (${dist})`;
 }
 
@@ -139,13 +146,22 @@ async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
     }
   }
 
+  const shownMails = new Map<string, number>(); // 같은 승인 자료는 처음 한 번만 넣는다
   for (const [n, t] of trips.entries()) {
     const kms = t.legs.map(legKm).filter((x) => x > 0);
     text(1, `[${n + 1}] ${t.start}${t.end !== t.start ? ` ~ ${t.end}` : ""}  ${t.purpose}`, { bold: true, size: 12 });
     row++;
     text(1, `${kms.join(" + ")} = ${tripKm(t)} km`, { bold: true });
     row += 2;
-    if (t.mails.length) await images(t.mails.map((src, i) => ({ src, title: i === 0 ? "Approval" : "" })));
+    const mailKey = t.mails.join("|");
+    const same = shownMails.get(mailKey);
+    if (t.mails.length && same !== undefined) {
+      text(1, `Approval: see [${same}] above`, { bold: true });
+      row += 2;
+    } else if (t.mails.length) {
+      shownMails.set(mailKey, n + 1);
+      await images(t.mails.map((src, i) => ({ src, title: i === 0 ? "Approval" : "" })));
+    }
     await images(
       t.legs.map((l, i) => ({
         src: l.image,

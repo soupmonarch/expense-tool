@@ -10,6 +10,10 @@ import { AI_PRICE, KRW_PER_USD } from "@/lib/aiModel"; // 모델 가격·환율�
 const FEATURE: Record<string, string> = {
   receipt: "영수증 이미지 인식",
   translate: "Description 번역",
+  record: "내 기록 읽기",
+  check: "제출 전 점검",
+  edit: "글로 고치기",
+  voice: "녹음 받아쓰기 (토큰 대신 초)",
   classify: "분류",
 };
 
@@ -35,7 +39,7 @@ function costOf(r: AiUsageRow): number | null {
 }
 const won = (v: number) => (v > 0 && v < 1 ? "1원 미만" : `${fmt(v)}원`);
 const sumCost = (list: AiUsageRow[]) => list.reduce((s, r) => s + (costOf(r) || 0), 0);
-const sumTokens = (list: AiUsageRow[]) => list.reduce((s, r) => s + r.input + r.output, 0);
+const sumTokens = (list: AiUsageRow[]) => list.filter((r) => r.feature !== "voice").reduce((s, r) => s + r.input + r.output, 0);
 
 export default function AdminUsage({ users, ai }: Props) {
   const thisMonth = kstMonth(new Date().toISOString());
@@ -117,9 +121,10 @@ export default function AdminUsage({ users, ai }: Props) {
       <p style={note}>
         비용은 모델 가격(100만 토큰당{" "}
         {Object.entries(AI_PRICE)
+          .filter(([model]) => model !== "gpt-transcribe")
           .map(([model, [input, output]]) => `${model} 입력 $${input} · 출력 $${output}`)
           .join(", ")}
-        )과 환율 {fmt(KRW_PER_USD)}원으로 계산한 추정치예요. 실제 청구액은 OpenAI 사이트의 Usage 화면에서 확인해 주세요.
+        ), 녹음은 1분에 $0.0045, 환율 {fmt(KRW_PER_USD)}원으로 계산한 추정치예요. 실제 청구액은 OpenAI 사이트의 Usage 화면에서 확인해 주세요.
       </p>
 
       <h3 style={h3}>월별 이용량 (다운로드 기준)</h3>

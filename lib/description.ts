@@ -143,6 +143,16 @@ export function calendarDescription(
   return withDate(text, row.date);
 }
 
+// '내 기록'에서 찾은 일로 만든 문장. 이동·출장 기록은 결제의 목적(주차, 택시 …)을 앞에 붙인다.
+export function recordDescription(
+  row: { category: string; date?: string },
+  r: { kind: string; text: string; toEn: string; place: string },
+): string {
+  if (r.kind !== "drive" && r.kind !== "trip") return withDate(r.text, row.date);
+  const to = r.toEn || r.place;
+  return withDate(`${purposeOf(row.category)} - ${r.text}${to && !r.text.includes(to) ? `, ${to}` : ""}`.slice(0, 120), row.date);
+}
+
 // 새로고침(↻) 버튼용: 같은 결제를 다른 모양의 영어 문장으로. 첫 번째가 기본 문장이다.
 // names 에는 한글·중국어 가맹점·일정 이름을 영어로 바꾼 값이 들어온다.
 export function descriptionVariants(

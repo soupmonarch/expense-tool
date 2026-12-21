@@ -7,7 +7,7 @@ import { kvEnabled } from "./store";
 
 const KEY = "expense_ai_usage";
 
-export type AiFeature = "receipt" | "translate" | "classify";
+export type AiFeature = "receipt" | "translate" | "classify" | "record" | "check" | "edit" | "voice"; // voice 는 토큰 대신 초
 
 export interface AiUsageRow {
   month: string; // YYYY-MM (KST)
