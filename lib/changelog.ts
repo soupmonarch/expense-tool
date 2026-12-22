@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.4.0",
+    date: "2026-12-22",
+    changes: [
+      "AI에게 말하면 더 많은 걸 알아서 해요: 뺀 결제 다시 넣기, '확인 필요' 확인 완료, 자차 출장 등록(거리를 안 말하면 지도에서 찾아요), 통신비·하이패스 줄 추가, 영수증 표시·이름·사번 바꾸기, 다운로드 점검 열기",
+      "카드 결제의 금액·날짜 바꾸기와 영수증 없는 결제 만들기는 일부러 막아 뒀어요 (카드사 기록과 맞아야 해서)",
+    ],
+  },
+  {
     version: "3.3.0",
     date: "2026-12-22",
     changes: [

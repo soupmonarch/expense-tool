@@ -31,7 +31,7 @@ import {
   stampLabel,
 } from "@/lib/receiptsClient";
 import type { ParsedReceipts } from "@/lib/parseReceipts";
-import { extraRows, PHONE_CATEGORY } from "@/lib/extraDocs";
+import { extraRows, PHONE_CATEGORY, TOLL_CATEGORY } from "@/lib/extraDocs";
 import { docIdOf } from "@/lib/groupDocs";
 import { matchReceipts, receiptAmount, type Half, type RowMeta } from "@/lib/buildReceiptPdf";
 import { normalizeMerchant } from "@/lib/normalize";
@@ -51,7 +51,7 @@ import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceD
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
 import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
 import type { StampMode } from "@/lib/pageTag";
-import ChatPanel, { ChatInput, type ChatChange, type ChatMsg, type ImportOffer } from "@/components/ChatPanel";
+import ChatPanel, { ChatInput, type ChatChange, type ChatMsg, type ChatRevert, type ImportOffer } from "@/components/ChatPanel";
 import { CATEGORY_KO } from "@/lib/categoryLabels";
 import CheckDialog, { type AiIssue } from "@/components/CheckDialog";
 import { ruleIssues, type CheckRow } from "@/lib/precheck";
@@ -1693,6 +1693,7 @@ export default function Home() {
       category: p.category,
       description: p.description || "",
       mine: descEdits[p.id as number] !== undefined, // 사용자가 정한 문장
+      check: !!(rowById.get(p.id as number)?.needsReview || rowById.get(p.id as number)?.aiCheck), // 확인 필요
     }));
   function checkIssues() {
     const list: CheckRow[] = finalPayload.map((p) => {
@@ -1783,8 +1784,16 @@ export default function Home() {
     if (gone.length > 0) setRemovedIds((prev) => [...prev, ...gone]);
   }
   // 답을 기다리는 동안 화면이 바뀔 수 있으므로, 적용할 때는 늘 지금 값을 본다
-  const live = useRef({ rows: editable, edits: descEdits, chat, trips });
-  live.current = { rows: editable, edits: descEdits, chat, trips };
+  const live = useRef({ rows: editable, edits: descEdits, chat, trips, removed: removedIds });
+  live.current = { rows: editable, edits: descEdits, chat, trips, removed: removedIds };
+  // AI 가 '다운로드'를 부탁하면 고친 내용이 화면에 반영된 뒤 점검 창을 연다
+  const [chatDownload, setChatDownload] = useState(false);
+  useEffect(() => {
+    if (!chatDownload) return;
+    setChatDownload(false);
+    void startCheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatDownload]);
 
   const chatBusy = chat.some((m) => m.busy);
   async function sendChat(text: string) {
@@ -1793,6 +1802,7 @@ export default function Home() {
     if (text.length > 1200 || text.split("\n").length > 15) return void addRecord(text);
     const run = chatRun.current;
     const sent = editable;
+    const sentRemoved = removedRows;
     const reply: ChatMsg = { id: chatId(), who: "ai", text: "", busy: true };
     setChat((prev) => [...prev, { id: chatId(), who: "me", text }, reply]);
     const finish = (x: Partial<ChatMsg>) =>
@@ -1816,6 +1826,10 @@ export default function Home() {
           totals,
           notes: recItems.map((x) => ({ date: x.date, text: x.text })),
           trips: trips.map((t) => ({ start: t.start, end: t.end, country: t.abroad?.country || "" })),
+          removed: removedRows.map((r) => ({ date: descDate(r.date), merchant: r.merchant, amount: r.amount, currency: r.currency || "KRW" })),
+          name: userName,
+          empNo,
+          stamp: stampMode,
           history: chat
             .filter((m) => m.text || m.changes?.length)
             .slice(-6)
@@ -1838,11 +1852,11 @@ export default function Home() {
       if (run !== chatRun.current) return;
       if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
       if (data.undo) {
-        const lastDone = [...live.current.chat].reverse().find((m) => (m.changes?.length || m.trips?.length) && !m.undone);
+        const lastDone = [...live.current.chat].reverse().find((m) => (m.changes?.length || m.trips?.length || m.done?.length) && !m.undone);
         if (lastDone) undoChat(lastDone.id);
         return finish({
           text: lastDone
-            ? `마지막에 고친 것을 되돌렸어요: ${[...(lastDone.changes || []).map((c) => c.title), ...(lastDone.trips || []).map((t) => t.label)][0]}${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) > 1 ? ` 외 ${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) - 1}건` : ""}`
+            ? `마지막에 고친 것을 되돌렸어요: ${[...(lastDone.changes || []).map((c) => c.title), ...(lastDone.trips || []).map((t) => t.label), ...(lastDone.done || [])][0]}${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) + (lastDone.done?.length || 0) > 1 ? ` 외 ${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) + (lastDone.done?.length || 0) - 1}건` : ""}`
             : "되돌릴 것이 없어요.",
         });
       }
@@ -1894,6 +1908,104 @@ export default function Home() {
           });
         }
       }
+      // 그 밖의 행동: 다시 넣기, 확인 완료, 자차 출장, 통신비·하이패스, 설정, 다운로드
+      const done: string[] = [];
+      const revert: ChatRevert = {};
+      const newCars: CarTrip[] = [];
+      const newPhones: PhoneItem[] = [];
+      const titleOf = (r: { date: string; merchant: string; amount: number; currency?: string }) =>
+        `${descDate(r.date).slice(5)} ${r.merchant || "(가맹점명 없음)"} ${money(r.amount, r.currency)}`;
+      for (const a of (data.actions || []) as any[]) {
+        if (a.type === "restore") {
+          const r = sentRemoved[a.r];
+          if (!r || !live.current.removed.includes(r.id) || revert.restored?.includes(r.id)) continue;
+          (revert.restored ||= []).push(r.id);
+          done.push(`↩ 다시 넣음: ${titleOf(r)}`);
+        } else if (a.type === "ok") {
+          const p = sent[a.i];
+          const r = p && rowById.get(p.id as number);
+          if (!r || !(r.needsReview || r.aiCheck)) continue;
+          (revert.ok ||= []).push({ id: r.id, needsReview: r.needsReview, aiCheck: r.aiCheck });
+          done.push(`👍 확인 완료: ${titleOf(r)}`);
+        } else if (a.type === "car") {
+          const en: string[] = a.placesEn;
+          const middle = [...new Set(en.slice(1).filter((n) => n !== en[0]))];
+          const legs = (a.km as (number | null)[]).map((k) =>
+            k ? { meters: Math.round(k * 1000), docMeters: Math.round(k * 1000) } : { meters: null },
+          );
+          const trip: CarTrip = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            src: `chat:${reply.id}`,
+            start: a.start,
+            end: a.end,
+            purpose: a.purpose,
+            route: en.join("->").slice(0, 200),
+            visits: (middle.length ? middle : en.slice(1)).join(", ").slice(0, 300),
+            places: (a.places as string[]).map((name) => ({ name })),
+            legs,
+            mails: [],
+          };
+          newCars.push(trip);
+          const km = (a.km as (number | null)[]).every((k) => k) ? (a.km as number[]).reduce((s, k) => s + Math.floor(k), 0) : null;
+          done.push(
+            `🚗 자차 출장 ${dayLabel(a.start, a.end)} ${(a.places as string[]).join(" → ")}` +
+              (km !== null ? ` · ${fmt(km)}km × 450원 = ${fmt(km * 450)}원` : " · 거리는 지도에서 찾아 넣어요") +
+              " (승인 메일과 지도 캡처는 자차 출장 창에서 넣어 주세요)",
+          );
+        } else if (a.type === "phone" || a.type === "toll") {
+          const toll = a.type === "toll";
+          newPhones.push({
+            key: chatId(),
+            file: null,
+            date: a.date,
+            merchant: a.merchant || (toll ? "하이패스" : "통신비"),
+            amount: String(a.amount),
+            currency: "KRW",
+            category: toll ? TOLL_CATEGORY : PHONE_CATEGORY,
+          });
+          done.push(`${toll ? "🛣️ 하이패스" : "📱 통신비"} ${descDate(a.date).slice(5)} ${fmt(a.amount)}원 (영수증 파일은 통신비·하이패스 칸에서 붙여 주세요)`);
+        } else if (a.type === "stamp" && a.mode !== stampMode && revert.stamp === undefined) {
+          revert.stamp = stampMode;
+          setStampMode(a.mode);
+          done.push(`🧾 영수증 표시: ${{ none: "없음", row: "줄 번호", date: "날짜·금액" }[a.mode as StampMode]}`);
+        } else if (a.type === "name" && a.value !== userName && revert.name === undefined) {
+          revert.name = userName;
+          setUserName(a.value);
+          done.push(`이름: ${a.value}`);
+        } else if (a.type === "empNo" && a.value !== empNo && revert.empNo === undefined) {
+          revert.empNo = empNo;
+          saveEmpNo(a.value);
+          done.push(`사번: ${a.value}`);
+        } else if (a.type === "download") {
+          if (cannotDownload) done.push("⏳ 아직 다운로드할 수 없어요. 처리 중인 일이 끝나면 다시 말해 주세요.");
+          else setChatDownload(true);
+        }
+      }
+      if (revert.restored) setRemovedIds((prev) => prev.filter((i) => !revert.restored!.includes(i)));
+      if (revert.ok) {
+        const ids = new Set(revert.ok.map((x) => x.id));
+        setRows((prev) => (prev || []).map((r) => (ids.has(r.id) ? { ...r, needsReview: false, aiCheck: false } : r)));
+      }
+      if (newPhones.length > 0) {
+        revert.phoneKeys = newPhones.map((p) => p.key);
+        setPhoneItems((prev) => [...prev, ...newPhones]);
+      }
+      if (newCars.length > 0) {
+        revert.carIds = newCars.map((t) => t.id);
+        setCarTrips((prev) => [...prev, ...newCars]);
+        // 장소를 지도에서 찾고, 말하지 않은 거리는 지도 거리로 채운다
+        void resolveTrips(
+          newCars,
+          (id, f) => setCarTrips((prev) => prev.map((t) => (t.id === id ? f(t) : t))),
+          setCarStatus,
+        ).then((res) => {
+          setCarStatus(null);
+          if (res.notFound.length || res.error)
+            say(
+              `자차 출장의 장소 일부를 지도에서 찾지 못했어요${res.notFound.length ? `: ${res.notFound.join(", ")}` : ""}. 자차 출장 창에서 고쳐 주세요.`,
+            );
+        });
+      }
       if (addTrips.length > 0) setTrips((prev) => [...prev, ...addTrips.map(({ start, end, abroad }) => (abroad ? { start, end, abroad } : { start, end }))]);
       // 결제와 맞지 않는 이야기는 기억해 두고, 나중에 영수증이 들어오면 짝짓는다
       const events = (data.events || []) as Omit<RecItem, "id" | "unsure">[];
@@ -1922,10 +2034,12 @@ export default function Home() {
       finish({
         changes,
         trips: addTrips,
+        done,
+        revert,
         fileId: events.length > 0 ? reply.id : undefined,
         text:
           data.reply ||
-          (changes.length + events.length + addTrips.length > 0
+          (changes.length + events.length + addTrips.length + done.length > 0 || data.actions?.some((a: { type: string }) => a.type === "download")
             ? ""
             : data.changes?.length
               ? "이미 그렇게 되어 있어요."
@@ -1952,6 +2066,19 @@ export default function Home() {
     for (const c of list) if (c.category && live.current.rows.find((p) => p.id === c.id)?.category === c.category) setRowsCategory([c.id], c.prevCategory);
     const removed = list.filter((c) => c.remove).map((c) => c.id);
     if (removed.length > 0) setRemovedIds((prev) => prev.filter((i) => !removed.includes(i)));
+    const rv = live.current.chat.find((m) => m.id === msgId)?.revert;
+    if (rv?.restored) setRemovedIds((prev) => [...prev, ...rv.restored!.filter((i) => !prev.includes(i))]);
+    if (rv?.ok) {
+      const back = new Map(rv.ok.map((x) => [x.id, x]));
+      setRows((prev) =>
+        (prev || []).map((r) => (back.has(r.id) ? { ...r, needsReview: !!back.get(r.id)!.needsReview, aiCheck: !!back.get(r.id)!.aiCheck } : r)),
+      );
+    }
+    if (rv?.carIds) setCarTrips((prev) => prev.filter((t) => !rv.carIds!.includes(t.id)));
+    if (rv?.phoneKeys) setPhoneItems((prev) => prev.filter((p) => !rv.phoneKeys!.includes(p.key)));
+    if (rv?.stamp !== undefined) setStampMode(rv.stamp as StampMode);
+    if (rv?.name !== undefined) setUserName(rv.name);
+    if (rv?.empNo !== undefined) saveEmpNo(rv.empNo);
     const added = live.current.chat.find((m) => m.id === msgId)?.trips || [];
     if (added.length > 0)
       setTrips((prev) => {
