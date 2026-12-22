@@ -4,12 +4,10 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { T } from "@/lib/theme";
 import {
-  OPINET_PAGE,
-  TIER_START,
   evidenceMissing,
   mapGap,
   missingOf,
-  rateOf,
+  RATE,
   tripAmount,
   tripKm,
   withRoutes,
@@ -41,9 +39,7 @@ function newTrip(): CarTrip {
     visits: "",
     places: [{ name: "" }, { name: "" }, { name: "" }], // 출발 → 방문 → 돌아옴
     legs: [emptyLeg(), emptyLeg()],
-    price: null,
     mails: [],
-    fuelShots: [],
   };
 }
 
@@ -199,7 +195,7 @@ export default function CarAllowanceDialog({
                     {" "}
                     {t.start ? t.start.slice(5).replace("-", ".") : "날짜 없음"}
                     {tripAmount(t) > 0 &&
-                      ` · ${won(tripKm(t))}km × ${rateOf(t.start, t.price)}원 = ${won(tripAmount(t))}원`}
+                      ` · ${won(tripKm(t))}km × ${RATE}원 = ${won(tripAmount(t))}원`}
                   </span>
                   <div style={{ fontSize: 12, marginTop: 2, color }}>
                     {miss.length
@@ -263,7 +259,6 @@ export default function CarAllowanceDialog({
 function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTrip) => CarTrip) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [priceMsg, setPriceMsg] = useState<string | null>(null);
   const [shown, setShown] = useState<number | null>(null); // 지도에 보여 줄 구간
   const [home, setHome] = useState<Place | null>(null);
   const map = useRef<KakaoMapHandle | null>(null);
@@ -277,22 +272,8 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
     }
   }, []);
 
-  // 출발일 → 그날 전국 평균 휘발유 가격
-  async function loadPrice(date: string) {
-    setPriceMsg("유가를 찾는 중…");
-    let price: number | null = null;
-    try {
-      price = (await getJson(`/api/fuel-price?date=${date}`)).price ?? null;
-    } catch {
-      /* 아래 안내로 */
-    }
-    update((x) => (x.start === date && !x.priceManual ? { ...x, price } : x));
-    setPriceMsg(price ? null : "이 날짜의 유가를 찾지 못했어요. 오피넷에서 보고 직접 적어 주세요.");
-  }
-
   function setStart(d: string) {
-    update((x) => ({ ...x, start: d, end: !x.end || x.end < d ? d : x.end, price: null, priceManual: false }));
-    if (/^20\d{2}-\d{2}-\d{2}$/.test(d)) loadPrice(d);
+    update((x) => ({ ...x, start: d, end: !x.end || x.end < d ? d : x.end }));
   }
 
   async function measure(a: Place, b: Place) {
@@ -429,7 +410,6 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
     }
   }
 
-  const rate = rateOf(t.start, t.price);
   return (
     <div style={{ padding: "4px 14px 14px" }}>
       <Field label="1. 출장 날짜">
@@ -445,32 +425,7 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
             onChange={(e) => set({ end: e.target.value })}
           />
         </div>
-        {t.start && (
-          <div style={{ ...S.hint, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-            출발일 휘발유 전국 평균
-            <input
-              style={{ ...S.input, width: 96, padding: "4px 8px" }}
-              type="number"
-              step="0.01"
-              aria-label="휘발유 가격"
-              value={t.price ?? ""}
-              onChange={(e) => {
-                setPriceMsg(null);
-                set({ price: Number(e.target.value) || null, priceManual: true });
-              }}
-            />
-            원/L
-            {rate !== null && (
-              <b style={{ color: T.text }}>
-                → km당 {rate}원{t.start < TIER_START && " (7월 전 출장은 330원 고정)"}
-              </b>
-            )}
-            <a href={OPINET_PAGE} target="_blank" rel="noreferrer" style={{ color: T.primary }}>
-              오피넷에서 확인
-            </a>
-          </div>
-        )}
-        {priceMsg && <div style={{ ...S.hint, color: T.warningText }}>{priceMsg}</div>}
+        <div style={S.hint}>유류비는 km당 {RATE}원이에요.</div>
       </Field>
 
       <Field label="2. 다녀온 곳 (순서대로)">
@@ -579,14 +534,6 @@ function TripEditor({ trip: t, update }: { trip: CarTrip; update: (f: (t: CarTri
 
       <Field label="5. 출장 승인 메일 캡처">
         <PasteBox images={t.mails} onChange={(f) => update((x) => ({ ...x, mails: f(x.mails) }))} onError={setErr} />
-      </Field>
-      <Field label="6. 오피넷 화면 캡처 (선택)">
-        <PasteBox
-          images={t.fuelShots}
-          onChange={(f) => update((x) => ({ ...x, fuelShots: f(x.fuelShots) }))}
-          onError={setErr}
-        />
-        <div style={S.hint}>넣지 않아도 날짜·가격·출처는 엑셀에 글로 들어가요.</div>
       </Field>
       {err && (
         <div role="alert" style={S.error}>

@@ -8,7 +8,11 @@ export const DAILY_ALLOWANCE_KRW = 60_000; // 국내 출장 하루 금액
 export interface Trip {
   start: string;
   end: string;
+  // 해외 출장: 원화 금액은 BPM 승인 뒤 회사 시스템 환율로 정해지므로 사용자가 그대로 적는다
+  abroad?: { country: string; krw: number };
 }
+
+export const isAbroad = (t: Trip) => !!t.abroad;
 
 function toUtc(d: string): number {
   const [y, m, day] = d.split("-").map(Number);
@@ -50,8 +54,9 @@ export function daysLabel(days: string[]): string {
 }
 
 // 엑셀에 넣을 한 행. 등록한 날이 없으면 null.
+// 국내 출장만. 해외 출장은 overseasRows 가 따로 한 줄씩 만든다.
 export function allowanceRow(trips: Trip[]) {
-  const days = tripDays(trips);
+  const days = tripDays(trips.filter((t) => !t.abroad));
   if (days.length === 0) return null;
   return {
     date: days[0].replace(/-/g, "."),
@@ -64,4 +69,21 @@ export function allowanceRow(trips: Trip[]) {
     description: `Travel Allowance (${daysLabel(days)})`,
     days: days.length,
   };
+}
+
+// 해외 출장 한 건 = 한 줄. 나라와 원화 금액을 다 적은 것만.
+export function overseasRows(trips: Trip[]) {
+  return trips
+    .filter((t) => t.abroad && t.abroad.country.trim() && t.abroad.krw > 0)
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map((t) => ({
+      date: t.start.replace(/-/g, "."),
+      merchant: "Overseas Travel Allowance",
+      amount: t.abroad!.krw,
+      currency: "KRW",
+      category: TRAVEL_ALLOWANCE_CATEGORY,
+      approval: "",
+      source: "manual",
+      description: `Overseas travel allowance - ${t.abroad!.country.trim()} (${daysLabel(tripDays([t]))})`,
+    }));
 }

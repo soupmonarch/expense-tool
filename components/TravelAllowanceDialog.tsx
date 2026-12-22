@@ -11,6 +11,15 @@ import {
   type Trip,
 } from "@/lib/travelAllowance";
 
+// 나라 이름은 영어로 Description 에 들어간다. 자주 가는 곳은 고르기만 하면 되게.
+const COUNTRIES: [string, string][] = [
+  ["China", "중국"], ["Hong Kong", "홍콩"], ["Japan", "일본"], ["Vietnam", "베트남"], ["Taiwan", "대만"],
+  ["Singapore", "싱가포르"], ["Thailand", "태국"], ["Malaysia", "말레이시아"], ["Philippines", "필리핀"],
+  ["Indonesia", "인도네시아"], ["India", "인도"], ["Australia", "호주"], ["United States", "미국"],
+  ["Germany", "독일"], ["Netherlands", "네덜란드"], ["Spain", "스페인"], ["Italy", "이탈리아"],
+  ["United Kingdom", "영국"], ["United Arab Emirates", "아랍에미리트"], ["Saudi Arabia", "사우디아라비아"],
+];
+
 const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
 const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
@@ -31,6 +40,7 @@ export default function TravelAllowanceDialog({
   const [month, setMonth] = useState(initialMonth);
   const [pending, setPending] = useState<string | null>(null); // 시작일만 고른 상태
   const [hover, setHover] = useState<string | null>(null);
+  const [abroad, setAbroad] = useState(false); // 지금 고르는 출장이 해외인지
 
   const [y, m] = month.split("-").map(Number);
   const firstDow = new Date(y, m - 1, 1).getDay();
@@ -40,7 +50,9 @@ export default function TravelAllowanceDialog({
     ...Array.from({ length: lastDay }, (_, i) => ymd(y, m, i + 1)),
   ];
 
-  const days = useMemo(() => tripDays(trips), [trips]);
+  const days = useMemo(() => tripDays(trips.filter((t) => !t.abroad)), [trips]);
+  const allDays = useMemo(() => new Set(tripDays(trips)), [trips]);
+  const abroadDays = useMemo(() => new Set(tripDays(trips.filter((t) => t.abroad))), [trips]);
   const daySet = useMemo(() => new Set(days), [days]);
   const sorted = useMemo(
     () => [...trips].sort((a, b) => a.start.localeCompare(b.start)),
@@ -55,7 +67,7 @@ export default function TravelAllowanceDialog({
   function pick(d: string) {
     if (!pending) return setPending(d);
     const [start, end] = pending <= d ? [pending, d] : [d, pending];
-    setTrips((prev) => [...prev, { start, end }]);
+    setTrips((prev) => [...prev, abroad ? { start, end, abroad: { country: "", krw: 0 } } : { start, end }]);
     setPending(null);
     setHover(null);
   }
@@ -68,14 +80,38 @@ export default function TravelAllowanceDialog({
   };
 
   const total = days.length * DAILY_ALLOWANCE_KRW;
+  const overseas = sorted.filter((t) => t.abroad);
+  const overseasTotal = overseas.reduce((s, t) => s + (t.abroad!.country.trim() ? t.abroad!.krw : 0), 0);
+  const unfinished = overseas.filter((t) => !t.abroad!.country.trim() || !(t.abroad!.krw > 0)).length;
+  const setAbroadField = (t: Trip, patch: Partial<NonNullable<Trip["abroad"]>>) =>
+    setTrips((prev) => prev.map((x) => (x === t ? { ...x, abroad: { ...x.abroad!, ...patch } } : x)));
 
   return (
     <div style={overlay}>
       <div style={box} role="dialog" aria-label="출장 일비 등록">
         <h2 style={title}>✈️ 출장 일비 등록</h2>
+        <div role="tablist" aria-label="출장 종류" style={tabs}>
+          {([false, true] as const).map((a) => (
+            <button
+              key={String(a)}
+              type="button"
+              role="tab"
+              aria-selected={abroad === a}
+              style={abroad === a ? tabOn : tab}
+              onClick={() => {
+                setAbroad(a);
+                setPending(null);
+              }}
+            >
+              {a ? "🌏 해외 출장" : "🇰🇷 국내 출장"}
+            </button>
+          ))}
+        </div>
         <div style={notice}>
-          <b>BPM에서 승인된 출장만</b> 등록해 주세요. 하루 {won(DAILY_ALLOWANCE_KRW)}원으로 계산해
-          Travel 엑셀에 한 줄로 들어가요(영수증 없음).
+          <b>BPM에서 승인된 출장만</b> 등록해 주세요.{" "}
+          {abroad
+            ? "날짜를 고른 뒤 나라와, 회사 시스템 환율로 바꾼 원화 금액을 적어 주세요. 출장마다 Travel 엑셀에 한 줄로 들어가요."
+            : `하루 ${won(DAILY_ALLOWANCE_KRW)}원으로 계산해 Travel 엑셀에 한 줄로 들어가요(영수증 없음).`}
         </div>
 
         <div style={calHead}>
@@ -103,6 +139,7 @@ export default function TravelAllowanceDialog({
                 style={{
                   ...dayBtn,
                   ...(daySet.has(d) ? dayOn : null),
+                  ...(abroadDays.has(d) ? dayAbroad : null),
                   ...(preview(d) ? dayPreview : null),
                   ...(pending === d ? dayPending : null),
                 }}
@@ -129,9 +166,33 @@ export default function TravelAllowanceDialog({
             sorted.map((t) => {
               const n = tripDays([t]).length;
               return (
-                <div key={`${t.start}|${t.end}`} style={tripRow}>
-                  <span style={{ flex: 1 }}>
-                    {daysLabel(tripDays([t]))} <span style={{ color: T.textMuted }}>· {n}일</span>
+                <div key={`${t.start}|${t.end}|${t.abroad ? "a" : ""}`} style={t.abroad ? tripRowAbroad : tripRow}>
+                  <span style={{ flex: 1, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                    <span>
+                      {t.abroad ? "🌏 " : ""}
+                      {daysLabel(tripDays([t]))} <span style={{ color: T.textMuted }}>· {n}일</span>
+                    </span>
+                    {t.abroad && (
+                      <>
+                        <input
+                          style={{ ...field, width: 120 }}
+                          list="travel-countries"
+                          aria-label="나라 (영어)"
+                          placeholder="나라 (영어)"
+                          value={t.abroad.country}
+                          onChange={(e) => setAbroadField(t, { country: e.target.value })}
+                        />
+                        <input
+                          style={{ ...field, width: 110, textAlign: "right" }}
+                          inputMode="numeric"
+                          aria-label="원화 금액"
+                          placeholder="원화 금액"
+                          value={t.abroad.krw ? won(t.abroad.krw) : ""}
+                          onChange={(e) => setAbroadField(t, { krw: Number(e.target.value.replace(/[^0-9]/g, "")) || 0 })}
+                        />
+                        원
+                      </>
+                    )}
                   </span>
                   <button
                     type="button"
@@ -148,16 +209,23 @@ export default function TravelAllowanceDialog({
         </div>
 
         <div style={sum}>
-          {days.length > 0 ? (
-            <>
-              총 <b>{days.length}일</b> × {won(DAILY_ALLOWANCE_KRW)}원 = <b>{won(total)}원</b>
-              {days.length < sorted.reduce((s, t) => s + tripDays([t]).length, 0) && (
+          {days.length > 0 && (
+            <div>
+              국내 <b>{days.length}일</b> × {won(DAILY_ALLOWANCE_KRW)}원 = <b>{won(total)}원</b>
+              {days.length < sorted.filter((t) => !t.abroad).reduce((s, t) => s + tripDays([t]).length, 0) && (
                 <span style={{ color: T.warningText }}> (겹치는 날은 한 번만 셌어요)</span>
               )}
-            </>
-          ) : (
-            "등록한 날이 없으면 엑셀에 넣지 않아요."
+            </div>
           )}
+          {overseas.length > 0 && (
+            <div>
+              해외 <b>{overseas.length}건</b> = <b>{won(overseasTotal)}원</b>
+              {unfinished > 0 && (
+                <span style={{ color: T.warningText }}> (나라나 금액을 안 적은 {unfinished}건은 엑셀에서 빠져요)</span>
+              )}
+            </div>
+          )}
+          {allDays.size === 0 && "등록한 날이 없으면 엑셀에 넣지 않아요."}
         </div>
 
         <div style={actions}>
@@ -169,6 +237,11 @@ export default function TravelAllowanceDialog({
           </button>
         </div>
       </div>
+      <datalist id="travel-countries">
+        {COUNTRIES.map(([en, ko]) => (
+          <option key={en} value={en} label={ko} />
+        ))}
+      </datalist>
     </div>
   );
 }
@@ -185,7 +258,7 @@ const overlay: CSSProperties = {
 };
 const box: CSSProperties = {
   width: "100%",
-  maxWidth: 400,
+  maxWidth: 440,
   maxHeight: "90vh",
   overflowY: "auto",
   background: T.surface,
@@ -255,6 +328,28 @@ const tripRow: CSSProperties = {
   border: `1px solid ${T.travelBorder}`,
   background: T.travelBg,
 };
+const tripRowAbroad: CSSProperties = { ...tripRow, border: `1px solid ${T.border}`, background: T.surfaceAlt };
+const dayAbroad: CSSProperties = { background: T.text, color: T.surface, fontWeight: 700 };
+const field: CSSProperties = {
+  padding: "4px 7px",
+  borderRadius: 6,
+  border: `1px solid ${T.borderStrong}`,
+  fontSize: 12.5,
+  fontFamily: "inherit",
+  boxSizing: "border-box",
+};
+const tabs: CSSProperties = { display: "flex", gap: 2, padding: 3, borderRadius: 10, background: T.surfaceAlt, marginBottom: 10 };
+const tab: CSSProperties = {
+  flex: 1,
+  padding: "7px 0",
+  border: "none",
+  borderRadius: 8,
+  background: "transparent",
+  color: T.textMuted,
+  fontSize: 13,
+  cursor: "pointer",
+};
+const tabOn: CSSProperties = { ...tab, background: T.surface, color: T.text, fontWeight: 700, boxShadow: "0 1px 3px rgba(0,0,0,0.12)" };
 const removeBtn: CSSProperties = {
   border: "none",
   background: "transparent",

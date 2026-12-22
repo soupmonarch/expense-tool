@@ -8,7 +8,7 @@
 //  - 매칭 안 되는 영수증 : PDF에서 제외, 리포트로만 알림
 
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { drawTag, TAG_HEIGHT, type PageTag, type TagGroup } from "./pageTag";
+import { drawTag, TAG_HEIGHT, type PageTag, type StampMode, type TagGroup } from "./pageTag";
 import { normalizeMerchant } from "./normalize";
 import {
   approvalKey,
@@ -23,6 +23,7 @@ export interface RowMeta {
   amount?: number; // 영수증에 찍혔을 원화 금액 (모르면 비움: 외화 등)
   date?: string; // 결제일
   cancel?: { amount: number }; // 부분취소 행 → 취소 영수증도 같이 첨부
+  label?: string; // 날짜·금액 도장 글
 }
 
 export interface Half {
@@ -171,7 +172,7 @@ export function matchReceipts(
       }
       for (const h of extra) pages.push([h]);
       const total = pages.length - before;
-      for (let part = 1; part <= total; part++) tags.push({ group, nos: [i + 1], part, total });
+      for (let part = 1; part <= total; part++) tags.push({ group, nos: [i + 1], part, total, label: meta.label });
       const all = [...halves, ...extra];
       rowHalves.push(all.length > 0 ? all : null);
     });
@@ -206,6 +207,7 @@ export function receiptAmount(row: {
 export async function renderReceiptPdf(
   srcBytes: Uint8Array,
   plan: MatchPlan,
+  stamp: StampMode = "row", // 맨 위에 찍을 것
 ): Promise<Uint8Array> {
   const src = await PDFDocument.load(srcBytes);
   const out = await PDFDocument.create();
@@ -238,8 +240,8 @@ export async function renderReceiptPdf(
     const np = out.addPage([A4_W, A4_H]);
     const availW = A4_W - MARGIN * 2;
     // 맨 위 번호 칸(TAG_HEIGHT)을 비우고 그 아래에 영수증을 놓는다
-    const availH = A4_H - MARGIN - TAG_HEIGHT - 6;
-    drawTag(np, bold, font, plan.tags[pageIdx]);
+    const availH = stamp !== "none" ? A4_H - MARGIN - TAG_HEIGHT - 6 : A4_H - MARGIN * 2;
+    if (stamp !== "none") drawTag(np, bold, font, plan.tags[pageIdx], stamp);
 
     if (embeds.length === 1) {
       // 단일 영수증: A4 한 페이지에 비율 유지로 최대한 크게 중앙 배치.

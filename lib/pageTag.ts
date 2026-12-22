@@ -10,12 +10,15 @@ export const TAG_HEIGHT = 26; // A4 폭 기준 높이(pt)
 const A4_W = 595.28;
 
 export type TagGroup = "Other" | "Travel";
+// 영수증 맨 위에 찍을 것: 없음 / 엑셀 줄 번호 / 결제 날짜·금액 (엑셀 줄을 지워도 어긋나지 않는다)
+export type StampMode = "none" | "row" | "date";
 
 export interface PageTag {
   group: TagGroup;
   nos: number[]; // 엑셀 데이터 순번(1부터). 한 서류가 두 줄의 증빙이면 둘 다 (통신비 + 로밍)
   part: number; // 이 줄의 서류 중 몇 번째 페이지인지
   total: number; // 이 줄의 서류가 모두 몇 페이지인지
+  label?: string; // 날짜·금액 도장에 쓸 글 "2026.10.06 · 127,000 KRW" (영어·숫자만)
 }
 
 export const excelRowOf = (no: number) => FIRST_EXCEL_ROW + no - 1;
@@ -29,22 +32,27 @@ function drawBand(
   at: (u: number, v: number) => { x: number; y: number },
   angle: number,
   width: number,
+  mode: StampMode,
 ) {
   const k = width / A4_W; // 사진처럼 큰 페이지에서도 같은 비율로 보이게
   const ink = rgb(0.75, 0.1, 0.1);
   const gray = rgb(0.35, 0.35, 0.35);
   const put = (text: string, u: number, size: number, f: PDFFont, color = ink) =>
     page.drawText(text, { ...at(u, 18 * k), size: size * k, font: f, color, rotate: degrees(angle) });
-  const no = `${tag.group} ${tag.nos.join(", ")}`;
-  put(no, 24 * k, 14, bold);
-  const rows = tag.nos.map(excelRowOf).join(", ");
-  put(
-    `Excel row ${rows}`,
-    24 * k + bold.widthOfTextAtSize(no, 14 * k) + 12 * k,
-    10,
-    font,
-    gray,
-  );
+  if (mode === "date") {
+    put(tag.label || tag.group, 24 * k, 13, bold);
+  } else {
+    const no = `${tag.group} ${tag.nos.join(", ")}`;
+    put(no, 24 * k, 14, bold);
+    const rows = tag.nos.map(excelRowOf).join(", ");
+    put(
+      `Excel row ${rows}`,
+      24 * k + bold.widthOfTextAtSize(no, 14 * k) + 12 * k,
+      10,
+      font,
+      gray,
+    );
+  }
   if (tag.total > 1) {
     const t = `Page ${tag.part} of ${tag.total}`;
     put(t, width - 24 * k - bold.widthOfTextAtSize(t, 11 * k), 11, bold);
@@ -58,13 +66,13 @@ function drawBand(
 }
 
 // 위쪽에 자리를 비워 둔 새 페이지(A4)에 찍는다.
-export function drawTag(page: PDFPage, bold: PDFFont, font: PDFFont, tag: PageTag) {
+export function drawTag(page: PDFPage, bold: PDFFont, font: PDFFont, tag: PageTag, mode: StampMode = "row") {
   const { width, height } = page.getSize();
-  drawBand(page, bold, font, tag, (u, v) => ({ x: u, y: height - v }), 0, width);
+  drawBand(page, bold, font, tag, (u, v) => ({ x: u, y: height - v }), 0, width, mode);
 }
 
 // 원본을 그대로 복사한 페이지: 내용을 가리지 않게 보이는 방향의 위쪽으로 종이를 늘려 찍는다.
-export function extendAndTag(page: PDFPage, bold: PDFFont, font: PDFFont, tag: PageTag) {
+export function extendAndTag(page: PDFPage, bold: PDFFont, font: PDFFont, tag: PageTag, mode: StampMode = "row") {
   const b = page.getCropBox();
   const rot = ((page.getRotation().angle % 360) + 360) % 360;
   const width = rot % 180 === 0 ? b.width : b.height;
@@ -87,5 +95,5 @@ export function extendAndTag(page: PDFPage, bold: PDFFont, font: PDFFont, tag: P
         : rot === 270
           ? { x: x + w - v, y: y + hh - u }
           : { x: x + u, y: y + hh - v };
-  drawBand(page, bold, font, tag, at, rot, width);
+  drawBand(page, bold, font, tag, at, rot, width, mode);
 }

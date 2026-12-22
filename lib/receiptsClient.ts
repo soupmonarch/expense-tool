@@ -8,7 +8,7 @@
 //    서버가 만든 엑셀 ZIP 에 결과 PDF를 합친다. 원본 PDF는 서버로 전송되지 않는다.
 
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { excelRowOf, extendAndTag } from "./pageTag";
+import { excelRowOf, extendAndTag, type StampMode } from "./pageTag";
 import JSZip from "jszip";
 import type { ExtraDoc, ParsedReceipts, ReceiptInfo } from "./parseReceipts";
 import {
@@ -276,6 +276,14 @@ export interface ClaimRowLike {
   cancel?: { amount: number };
 }
 
+// 날짜·금액 도장: "2026.10.06 · 127,000 KRW". 같은 날 같은 금액이 있으면 승인번호 끝 4자리를 붙인다.
+export function stampLabel(r: { date?: string; amount?: number | string; currency?: string; approval?: string }, withApproval = false) {
+  const n = Number(r.amount);
+  const money = Number.isFinite(n) && r.amount !== "" ? `${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 2 })} ${r.currency || "KRW"}` : "";
+  const tail = withApproval && r.approval ? `#${r.approval.slice(-4)}` : "";
+  return [(r.date || "").slice(0, 10).replace(/-/g, "."), money, tail].filter(Boolean).join(" · ");
+}
+
 // 엑셀 행을 Expense / Travel 영수증 매칭용 정보로 나눈다.
 // 행 분리 규칙은 /api/generate 와 정확히 같다.
 function splitRowMeta(rows: ClaimRowLike[]): {
@@ -285,6 +293,8 @@ function splitRowMeta(rows: ClaimRowLike[]): {
   const valid = new Set<string>(ALL_CATEGORIES);
   const expenseMeta: RowMeta[] = [];
   const travelMeta: RowMeta[] = [];
+  const seen = new Map<string, number>();
+  for (const r of rows) seen.set(stampLabel(r), (seen.get(stampLabel(r)) || 0) + 1);
   for (const r of rows) {
     const meta: RowMeta = {
       approval: r.approval || "",
@@ -292,6 +302,7 @@ function splitRowMeta(rows: ClaimRowLike[]): {
       amount: receiptAmount(r),
       date: r.date,
       cancel: r.cancel,
+      label: stampLabel(r, (seen.get(stampLabel(r)) || 0) > 1),
     };
     if (
       r.category &&
@@ -359,9 +370,10 @@ export function receiptStats(
 // PDF는 모든 페이지를, 사진(JPG/PNG)은 A4 한 장에 맞춰 넣는다.
 export async function appendExtraReceipts(
   zipBlob: Blob,
-  files: { file: File; nos: number[] }[], // nos: 이 서류가 증빙인 엑셀 순번
+  files: { file: File; nos: number[]; label?: string }[], // nos: 이 서류가 증빙인 엑셀 순번
   reportLine: string,
   target: "Expense_Receipts.pdf" | "Travel_Receipts.pdf" = "Expense_Receipts.pdf",
+  stamp: StampMode = "row",
 ): Promise<Blob> {
   const zip = await JSZip.loadAsync(zipBlob);
   const existing = zip.file(target);
@@ -371,7 +383,7 @@ export async function appendExtraReceipts(
   const bold = await out.embedFont(StandardFonts.HelveticaBold);
   const font = await out.embedFont(StandardFonts.Helvetica);
   const group = target === "Travel_Receipts.pdf" ? "Travel" : "Other";
-  for (const { file: f, nos } of files) {
+  for (const { file: f, nos, label } of files) {
     const first = out.getPageCount();
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
@@ -382,8 +394,9 @@ export async function appendExtraReceipts(
       await addImagePage(out, f);
     }
     const total = out.getPageCount() - first;
-    for (let i = 0; i < total; i++)
-      extendAndTag(out.getPage(first + i), bold, font, { group, nos, part: i + 1, total });
+    if (stamp !== "none")
+      for (let i = 0; i < total; i++)
+        extendAndTag(out.getPage(first + i), bold, font, { group, nos, part: i + 1, total, label }, stamp);
   }
   zip.file(target, await out.save());
   const rep = zip.file("영수증_리포트.txt");
@@ -399,6 +412,7 @@ export async function attachReceiptsToZip(
   rows: ClaimRowLike[],
   srcBytes: Uint8Array,
   parsed: ParsedReceipts,
+  stamp: StampMode = "row",
 ): Promise<Blob> {
   const { expenseMeta, travelMeta } = splitRowMeta(rows);
 
@@ -433,8 +447,8 @@ export async function attachReceiptsToZip(
     const summary = matchReceipts(expenseMeta, travelMeta, parsed.receipts);
     // 각 호출에 독립 복사본을 넘긴다(버퍼 공유 문제 방지).
     const [expensePdf, travelPdf] = await Promise.all([
-      renderReceiptPdf(new Uint8Array(srcBytes), summary.expense),
-      renderReceiptPdf(new Uint8Array(srcBytes), summary.travel),
+      renderReceiptPdf(new Uint8Array(srcBytes), summary.expense, stamp),
+      renderReceiptPdf(new Uint8Array(srcBytes), summary.travel, stamp),
     ]);
     zip.file("Expense_Receipts.pdf", expensePdf);
     zip.file("Travel_Receipts.pdf", travelPdf);

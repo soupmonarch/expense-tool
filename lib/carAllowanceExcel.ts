@@ -1,7 +1,7 @@
 // Car_Allowance.xlsx 만들기 (브라우저에서 실행: 지도·메일 그림이 많아 서버로 올리지 않는다).
 // 회사 예시 양식과 같은 모양: 시트 1 'car allowance'(표), 시트 2 'Travel allowance'(증빙).
 import type ExcelJS from "exceljs";
-import { COMPANY, OPINET_PAGE, TIER_START, legKm, rateOf, sortTrips, tripAmount, tripKm, type CarTrip, type Leg } from "./carAllowance";
+import { COMPANY, RATE, legKm, sortTrips, tripAmount, tripKm, type CarTrip, type Leg } from "./carAllowance";
 
 const FONT = "맑은 고딕";
 const ORANGE = "FFFFCC99";
@@ -84,8 +84,8 @@ function table(wb: ExcelJS.Workbook, trips: CarTrip[], name: { first: string; la
     cell("E", t?.route ?? null, "left");
     cell("F", t?.visits ?? null, "left");
     cell("G", t ? tripKm(t) : null);
-    cell("H", t?.price ? `Gasoline ${t.price.toLocaleString("en-US")} KRW/L` : null, "left");
-    cell("I", t ? rateOf(t.start, t.price) : null);
+    cell("H", null, "left");
+    cell("I", t ? RATE : null);
     cell("J", t ? { formula: `G${r}*I${r}`, result: tripAmount(t) } : null, "center", "#,##0");
     if (t) ws.getRow(r).height = 30;
   }
@@ -104,7 +104,7 @@ function table(wb: ExcelJS.Workbook, trips: CarTrip[], name: { first: string; la
   });
 }
 
-// 증빙: 출장마다 승인 메일 → 구간별 지도 → 유가
+// 증빙: 출장마다 승인 메일 → 구간별 지도
 async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
   const ws = wb.addWorksheet("Travel allowance");
   const ROW_PX = 20; // 기본 행 높이 15pt
@@ -170,18 +170,6 @@ async function evidence(wb: ExcelJS.Workbook, trips: CarTrip[]) {
       })),
       2, // 경로 목록의 글자가 읽히도록 크게
     );
-    if (t.price) {
-      text(1, `Gasoline price (national average, ${t.start}): ${t.price.toLocaleString("en-US")} KRW/L`, { bold: true });
-      row++;
-      const rate = rateOf(t.start, t.price);
-      text(1, t.start < TIER_START ? `Rate: ${rate} KRW/km (flat rate before ${TIER_START})` : `Rate: ${rate} KRW/km (<1,500: 330 / 1,500-1,800: 400 / >=1,800: 450)`);
-      row++;
-      const c = ws.getCell(row, 1);
-      c.value = { text: "Source: Opinet (Korea National Oil Corporation)", hyperlink: OPINET_PAGE };
-      c.font = { name: FONT, size: 9, underline: true, color: { argb: "FF2D6CDF" } };
-      row += 2;
-    }
-    if (t.fuelShots.length) await images(t.fuelShots.map((src) => ({ src, title: "Opinet" })));
     row += 2;
   }
   ws.pageSetup = { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };

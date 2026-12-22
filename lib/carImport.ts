@@ -1,6 +1,6 @@
 // '내 기록'에서 찾은 자차 이동(한 구간씩)을 출장 단위로 묶어 Car Allowance 출장으로 바꾼다.
 import type { RecItem } from "./records";
-import { legKm, rateOf, withRoutes, type CarTrip, type Leg, type Place } from "./carAllowance";
+import { RATE, legKm, withRoutes, type CarTrip, type Leg, type Place } from "./carAllowance";
 
 export interface DriveGroup {
   id: string;
@@ -59,7 +59,7 @@ export function uniqueDrives(files: { items: RecItem[] }[]): RecItem[] {
   });
 }
 
-export const groupAmount = (g: DriveGroup, price: number | null) => g.km * (rateOf(g.start, price) || 0);
+export const groupAmount = (g: DriveGroup) => g.km * RATE;
 
 // 이미 넣은 출장인지: 날짜와 장소 순서가 같으면
 export const alreadyAdded = (g: DriveGroup, trips: CarTrip[]) =>
@@ -67,7 +67,7 @@ export const alreadyAdded = (g: DriveGroup, trips: CarTrip[]) =>
     (t) => t.start === g.start && t.src === g.id,
   );
 
-export function toCarTrip(g: DriveGroup, price: number | null, mails: string[]): CarTrip {
+export function toCarTrip(g: DriveGroup, mails: string[]): CarTrip {
   const en = [g.legs[0].fromEn || g.legs[0].from, ...g.legs.map((l) => l.toEn || l.to)];
   const middle = en.slice(1).filter((n, i, a) => (i < a.length - 1 || n !== en[0]) && n !== en[0]);
   // 'Return …' 으로 끝난 출장은 돌아온 곳을 방문지에서 뺀다 (구간이 하나뿐이면 둔다)
@@ -83,9 +83,7 @@ export function toCarTrip(g: DriveGroup, price: number | null, mails: string[]):
     visits: [...new Set(middle)].join(", ").slice(0, 300),
     places: [{ name: g.legs[0].from }, ...g.legs.map((l) => ({ name: l.to }))],
     legs: g.legs.map((l) => ({ meters: Math.round((l.km || 0) * 1000), docMeters: Math.round((l.km || 0) * 1000) })),
-    price,
     mails,
-    fuelShots: [],
   };
 }
 

@@ -28,6 +28,7 @@ import {
   parseReceiptsRemote,
   readJsonSafe,
   receiptStats,
+  stampLabel,
 } from "@/lib/receiptsClient";
 import type { ParsedReceipts } from "@/lib/parseReceipts";
 import { extraRows, PHONE_CATEGORY } from "@/lib/extraDocs";
@@ -49,6 +50,7 @@ import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
 import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
 import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
+import type { StampMode } from "@/lib/pageTag";
 import ChatPanel, { ChatInput, type ChatChange, type ChatMsg, type ImportOffer } from "@/components/ChatPanel";
 import { CATEGORY_KO } from "@/lib/categoryLabels";
 import CheckDialog, { type AiIssue } from "@/components/CheckDialog";
@@ -56,7 +58,7 @@ import { ruleIssues, type CheckRow } from "@/lib/precheck";
 import RecordImportDialog, { type ImportRow } from "@/components/RecordImportDialog";
 import { recAutoMatches, recCandidates, sameWho, type PayInfo, type RecFile, type RecItem } from "@/lib/records";
 import { alreadyAdded, groupAmount, groupDrives, resolveTrips, toCarTrip, uniqueDrives } from "@/lib/carImport";
-import { allowanceRow, daysLabel, tripDays, type Trip } from "@/lib/travelAllowance";
+import { allowanceRow, daysLabel, overseasRows, tripDays, type Trip } from "@/lib/travelAllowance";
 import Logo from "@/components/Logo";
 import { getDeviceId } from "@/lib/clientId";
 import {
@@ -280,11 +282,12 @@ export default function Home() {
   const [side, setSide] = useState<"receipt" | "records" | "closed" | null>(null); // 검토 창 오른쪽 탭 (closed: 휴대폰에서 접음)
   const [recFocus, setRecFocus] = useState<string | null>(null); // 출처를 눌러 보러 간 기록·일정
   const [recNew, setRecNew] = useState<string | null>(null); // 방금 넣은 자료
+  // 영수증 PDF 맨 위에 찍을 것. 받은 뒤 엑셀 줄을 지우면 줄 번호가 어긋나므로 기본은 없음.
+  const [stampMode, setStampMode] = useState<StampMode>("none");
   const [chat, setChat] = useState<ChatMsg[]>([]); // AI와 나눈 대화 (화면 메모리에만)
   const chatRun = useRef(0); // 새 작업을 시작하면 늦게 온 답은 버린다
   const [recDrop, setRecDrop] = useState(false);
   const [recImport, setRecImport] = useState<"drive" | "trip" | null>(null);
-  const [recPrices, setRecPrices] = useState<Record<string, number | null>>({});
   const [carStatus, setCarStatus] = useState<string | null>(null);
   // 제출 전 점검 (다운로드를 누르면 한 번). AI 결과는 내용이 그대로면 다시 묻지 않는다.
   const [check, setCheck] = useState<{ ai: "loading" | "done" | "failed"; issues: AiIssue[] } | null>(null);
@@ -337,18 +340,22 @@ export default function Home() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [tripOpen, setTripOpen] = useState(false);
   const allowance = allowanceRow(trips);
-  const allowanceRows: Payload[] = allowance
-    ? [{
-        date: allowance.date,
-        merchant: allowance.merchant,
-        amount: allowance.amount,
-        currency: allowance.currency,
-        category: allowance.category,
-        approval: "",
-        source: allowance.source,
-        description: allowance.description,
-      }]
-    : [];
+  const overseas = overseasRows(trips);
+  const allowanceRows: Payload[] = [
+    ...(allowance
+      ? [{
+          date: allowance.date,
+          merchant: allowance.merchant,
+          amount: allowance.amount,
+          currency: allowance.currency,
+          category: allowance.category,
+          approval: "",
+          source: allowance.source,
+          description: allowance.description,
+        }]
+      : []),
+    ...overseas,
+  ];
   // Car Allowance: 자차 출장 → Travel 엑셀 맨 아래 유류비 한 행 + Car_Allowance.xlsx
   const [carTrips, setCarTrips] = useState<CarTrip[]>([]);
   const [carOpen, setCarOpen] = useState(false);
@@ -1330,7 +1337,7 @@ export default function Home() {
     const d = (x: string) => x.slice(5).replace("-", ".");
     return a === b ? d(a) : `${d(a)} ~ ${d(b)}`;
   };
-  // 출장 날짜: 자차 출장과 기록의 '출장'에서. 해외 일비는 금액 기준이 아직 정해지지 않아 고를 수 없다.
+  // 출장 날짜: 자차 출장과 기록의 '출장'에서. 해외 출장은 원화 금액을 적어야 해서 출장 일비 창에서 따로 넣는다.
   const tripRows: ImportRow[] = (() => {
     const have = new Set(tripDays(trips));
     const seen = new Map<string, ImportRow>();
@@ -1350,7 +1357,7 @@ export default function Home() {
         won: days.length * 60_000,
         warn: x.unsure ? "원문에서 확인하지 못했어요." : days.length === 1 ? "당일이에요. 승인된 출장이면 체크해 주세요." : undefined,
         off: x.abroad
-          ? "해외 출장이에요. 해외 일비는 금액 기준을 확인하는 중이라 아직 넣을 수 없어요."
+          ? "해외 출장은 원화 금액을 적어야 해서, 출장 일비 창의 '해외 출장' 탭에서 넣어 주세요."
           : days.every((d) => have.has(d))
             ? "이미 등록한 날짜예요."
             : undefined,
@@ -1362,11 +1369,10 @@ export default function Home() {
     return [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
   })();
   const driveRows: ImportRow[] = driveGroups.map((g) => {
-    const won = groupAmount(g, recPrices[g.start] ?? null);
+    const won = groupAmount(g);
     const warn = [
       g.legs.some((l) => l.unsure) && "원문에서 확인하지 못한 구간이 있어요.",
-      won === 0 && "이 날짜의 유가를 찾지 못했어요. 넣은 뒤 직접 적어 주세요.",
-      won > 0 && g.docAmount !== null && g.docAmount !== won && `자료에는 ${fmt(g.docAmount)}원, 사이트 계산은 ${fmt(won)}원이에요 (단가나 거리 차이).`,
+      won > 0 && g.docAmount !== null && g.docAmount !== won && `자료에는 ${fmt(g.docAmount)}원, 사이트 계산은 ${fmt(won)}원이에요 (거리 차이).`,
     ].filter(Boolean);
     return {
       id: g.id,
@@ -1379,19 +1385,7 @@ export default function Home() {
       won,
     };
   });
-  async function openDriveImport() {
-    const days = [...new Set(driveGroups.map((g) => g.start))].filter((d) => !recPrices[d]);
-    const got = await Promise.all(
-      days.map(async (d) => {
-        try {
-          const data = await readJsonSafe(await fetch(`/api/fuel-price?date=${d}`));
-          return [d, typeof data.price === "number" ? data.price : null] as const;
-        } catch {
-          return [d, null] as const;
-        }
-      }),
-    );
-    setRecPrices((prev) => ({ ...prev, ...Object.fromEntries(got) }));
+  function openDriveImport() {
     setRecImport("drive");
   }
   async function importDrives(ids: string[]) {
@@ -1411,7 +1405,7 @@ export default function Home() {
       }
     }
     const added = chosen.map((g) =>
-      toCarTrip(g, recPrices[g.start] ?? null, filesFor(g).flatMap((f) => mails.get(f.id) || [])),
+      toCarTrip(g, filesFor(g).flatMap((f) => mails.get(f.id) || [])),
     );
     setCarTrips((prev) => [...prev, ...added]);
     setCarOpen(true);
@@ -1590,7 +1584,7 @@ export default function Home() {
       let blob = await res.blob();
       if (rc) {
         setProgress("영수증 PDF 자르기·정렬 중…");
-        blob = await attachReceiptsToZip(blob, payload, rc.bytes, applySplit(rc.parsed, splitDocs));
+        blob = await attachReceiptsToZip(blob, payload, rc.bytes, applySplit(rc.parsed, splitDocs), stampMode);
       }
       if (phoneReady.length > 0) {
         setProgress("통신비·하이패스 영수증 붙이는 중…");
@@ -1606,7 +1600,7 @@ export default function Home() {
             const shared = list.flatMap((q, j) =>
               p.auto && q.auto && !q.file && billOf(q) && billOf(q) === billOf(p) ? [base + j + 1] : [],
             );
-            return [{ file: p.file, nos: [base + i + 1, ...shared] }];
+            return [{ file: p.file, nos: [base + i + 1, ...shared], label: stampLabel({ date: p.date, amount: itemAmount(p), currency: p.currency }) }];
           });
           if (files.length === 0) continue;
           blob = await appendExtraReceipts(
@@ -1614,6 +1608,7 @@ export default function Home() {
             files,
             `${travel ? "하이패스" : "통신비"} ${list.length}행을 ${travel ? "Travel" : "Expense"} 엑셀 맨 아래와 ${travel ? "Travel" : "Expense"}_Receipts.pdf 맨 뒤에 추가했습니다.`,
             travel ? "Travel_Receipts.pdf" : "Expense_Receipts.pdf",
+            stampMode,
           );
         }
       }
@@ -3086,9 +3081,12 @@ export default function Home() {
                     <span style={{ color: T.textMuted }}> (각 엑셀 맨 아래)</span>
                   </div>
                 )}
-                {allowance && (
+                {allowanceRows.length > 0 && (
                   <div>
-                    🗓️ 출장 일비 {fmt(allowance.days)}일 · {fmt(allowance.amount)}원
+                    🗓️ 출장 일비 {[allowance && `국내 ${fmt(allowance.days)}일`, overseas.length > 0 && `해외 ${fmt(overseas.length)}건`]
+                      .filter(Boolean)
+                      .join(" + ")}{" "}
+                    · {fmt(allowanceRows.reduce((s, r) => s + r.amount, 0))}원
                     <span style={{ color: T.textMuted }}> (Travel 맨 아래)</span>
                   </div>
                 )}
@@ -3459,22 +3457,36 @@ export default function Home() {
                   <span>🗓️ 출장 일비 (Travel Allowance)</span>
                   <InfoTip label="출장 일비 설명">
                     BPM에서 승인된 출장 날짜를 등록하면 날짜 수 × 60,000원이 Travel 엑셀 맨 아래에
-                    출장 일비(Travel Allowance) 한 줄로 들어가요. 영수증은 필요 없어요.
+                    출장 일비(Travel Allowance) 한 줄로 들어가요. 해외 출장은 나라와, 회사 시스템 환율로 바꾼 원화 금액을
+                    적으면 출장마다 한 줄씩 들어가요. 영수증은 필요 없어요.
                   </InfoTip>
                 </div>
                 <div style={calBody} />
                 {allowance && (
                   <div style={phoneItem}>
                     <div style={{ fontSize: 13.5, color: T.text }}>
-                      {daysLabel(tripDays(trips))}
+                      {daysLabel(tripDays(trips.filter((t) => !t.abroad)))}
                     </div>
                     <div style={{ fontSize: 12.5, color: T.textMuted, marginTop: 2 }}>
                       {fmt(allowance.days)}일 × 60,000원 = <b style={{ color: T.text }}>{fmt(allowance.amount)}원</b>
                     </div>
                   </div>
                 )}
+                {overseas.map((r) => (
+                  <div key={r.description} style={phoneItem}>
+                    <div style={{ fontSize: 13.5, color: T.text }}>🌏 {r.description.replace("Overseas travel allowance - ", "")}</div>
+                    <div style={{ fontSize: 12.5, color: T.textMuted, marginTop: 2 }}>
+                      해외 일비 <b style={{ color: T.text }}>{fmt(r.amount)}원</b>
+                    </div>
+                  </div>
+                ))}
+                {trips.some((t) => t.abroad && !(t.abroad.country.trim() && t.abroad.krw > 0)) && (
+                  <div style={{ fontSize: 12.5, color: T.warningText, marginTop: 4 }}>
+                    나라나 원화 금액을 안 적은 해외 출장은 엑셀에서 빠져요.
+                  </div>
+                )}
                 <button type="button" style={phoneAddBtn} onClick={() => setTripOpen(true)}>
-                  {allowance ? "출장 날짜 수정" : "+ 출장 날짜 등록"}
+                  {trips.length > 0 ? "출장 날짜 수정" : "+ 출장 날짜 등록"}
                 </button>
               </div>
               <div style={phoneBox}>
@@ -3625,7 +3637,7 @@ export default function Home() {
                   onChange={(e) => setUserName(e.target.value)}
                 />
               </label>
-              <label style={{ ...nameInline, marginRight: "auto" }}>
+              <label style={nameInline}>
                 사번
                 <input
                   style={{ ...nameInputInline, width: 110 }}
@@ -3634,6 +3646,44 @@ export default function Home() {
                   onChange={(e) => saveEmpNo(e.target.value)}
                 />
               </label>
+              <span style={{ ...nameInline, marginRight: "auto", gap: 4 }}>
+                {((mode !== "excel" && receiptFiles.length > 0) || phoneReady.some((p) => p.file)) && (
+                  <>
+                    <span style={{ whiteSpace: "nowrap" }}>영수증 표시</span>
+                    <span role="radiogroup" aria-label="영수증 맨 위 표시" style={segWrap}>
+                      {(
+                        [
+                          ["none", "없음"],
+                          ["row", "줄 번호"],
+                          ["date", "날짜·금액"],
+                        ] as const
+                      ).map(([v, t]) => (
+                        <button
+                          key={v}
+                          type="button"
+                          role="radio"
+                          aria-checked={stampMode === v}
+                          style={stampMode === v ? segOn : seg}
+                          onClick={() => setStampMode(v)}
+                        >
+                          {t}
+                        </button>
+                      ))}
+                    </span>
+                    <InfoTip label="영수증 표시 설명">
+                      영수증 PDF 맨 위에 무엇을 찍을지 골라요. 영수증은 어느 쪽이든 엑셀과 같은 순서로 정리돼요.
+                      <br />
+                      <b>없음</b>: 아무것도 찍지 않아요.
+                      <br />
+                      <b>줄 번호</b>: <b>Travel 3 · Excel row 7</b>처럼 찍어요. 받은 뒤 엑셀에서 줄을 지우거나 끼워 넣으면 그 아래 번호가 모두
+                      어긋나니, 그럴 땐 사이트에서 고친 뒤 다시 받아 주세요.
+                      <br />
+                      <b>날짜·금액</b>: <b>2026.10.06 · 127,000 KRW</b>처럼 찍어요. 엑셀 줄을 지워도 어긋나지 않아요. 같은 날 같은 금액이
+                      두 건이면 승인번호 끝 네 자리도 붙여요.
+                    </InfoTip>
+                  </>
+                )}
+              </span>
               <button
                 type="button"
                 style={ghostBtn}
@@ -4819,6 +4869,18 @@ const finalBodyTwoCol: CSSProperties = {
   flex: 1,
   minHeight: 0,
 };
+const seg: CSSProperties = {
+  padding: "4px 9px",
+  border: "none",
+  borderRadius: 6,
+  background: "transparent",
+  color: T.textMuted,
+  fontSize: 12.5,
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+};
+const segOn: CSSProperties = { ...seg, background: T.surface, color: T.primary, fontWeight: 700, boxShadow: "0 1px 3px rgba(0,0,0,0.12)" };
+const segWrap: CSSProperties = { display: "inline-flex", gap: 2, padding: 2, borderRadius: 8, background: T.surfaceAlt, border: `1px solid ${T.border}` };
 const previewPanel: CSSProperties = {
   display: "flex",
   flexDirection: "column",
