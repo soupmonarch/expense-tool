@@ -31,6 +31,7 @@ export interface ChatMsg {
   busy?: boolean;
   fileId?: string; // 넣은 자료 카드
   changes?: ChatChange[];
+  trips?: { start: string; end: string; abroad?: { country: string; krw: number }; label: string }[]; // 넣은 출장 일비
   undone?: boolean;
 }
 
@@ -94,6 +95,7 @@ export default function ChatPanel({
         <div style={{ ...hint, marginTop: 4 }}>
           · 8일 저녁은 삼성물산 김 부장님이랑 먹었어
           <br />· 12일 택시는 다 부산 출장으로 해줘
+          <br />· 10월 12~15일 베트남 출장 412,350원으로 넣어줘
           <br />· 메모, 표, PDF, 엑셀, 사진, 녹음은 끌어다 놓기
         </div>
         <div style={{ ...hint, marginTop: 6 }}>
@@ -104,7 +106,7 @@ export default function ChatPanel({
 
       {messages.map((m) => {
         const f = m.fileId ? files.find((x) => x.id === m.fileId) : undefined;
-        if (!m.text && !m.busy && !m.changes?.length && !f) return null;
+        if (!m.text && !m.busy && !m.changes?.length && !m.trips?.length && !f) return null;
         if (m.who === "me")
           return (
             <div key={m.id} style={bubbleMe}>
@@ -116,6 +118,25 @@ export default function ChatPanel({
             {m.busy && <span style={{ color: T.textMuted }}>생각하는 중…</span>}
             {m.changes && m.changes.length > 0 && (
               <Changes list={m.changes} undone={!!m.undone} onUndo={() => onUndo(m.id)} onSee={onSee} />
+            )}
+            {m.trips && m.trips.length > 0 && (
+              <div style={{ marginBottom: 4, ...(m.undone ? { opacity: 0.55 } : null) }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                  <b style={{ flex: 1 }}>
+                    {m.undone ? `↩ 출장 일비 ${m.trips.length}건을 뺐어요` : `✅ 출장 일비 ${m.trips.length}건을 넣었어요`}
+                  </b>
+                  {!m.undone && !m.changes?.length && (
+                    <button type="button" style={link} onClick={() => onUndo(m.id)}>
+                      되돌리기
+                    </button>
+                  )}
+                </div>
+                {m.trips.map((t) => (
+                  <div key={t.label} style={itemBox}>
+                    {t.label}
+                  </div>
+                ))}
+              </div>
             )}
             {m.text && <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>}
             {f && (

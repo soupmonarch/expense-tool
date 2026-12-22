@@ -20,15 +20,19 @@ const PROMPT = [
   "   - description: short natural English, max 80 chars, WITHOUT a date (added automatically), e.g. 'Dinner with Samsung C&T (Manager Kim)', 'Transportation - Busan business trip'. category: exact English value from CATEGORIES. remove: true leaves the payment out of the report. Leave fields you do not change empty.",
   "   - Change only what the message is about. A row with mine=true was written by the employee: change it only if the message clearly means that row.",
   "   - If two or more rows fit equally well and the message means only one, change nothing for it and ask which one in reply.",
-  "2) events: facts from the message that match NO row, or business trips given as dates. They are remembered and matched later. Never repeat something here that you already handled in changes. Fields of an event:",
+  "2) trips: business trips the employee says THEY went on (or asks you to add) in MESSAGE, for the travel allowance. One item per trip: {\"start\":\"YYYY-MM-DD\",\"end\":\"YYYY-MM-DD\",\"abroad\":false,\"country\":\"\",\"krw\":null}.",
+  "   - Domestic (Korea): abroad false; the app pays 60,000 KRW a day itself, so never ask for an amount.",
+  "   - Overseas: abroad true, country in English (e.g. Vietnam, China, United States), krw = the KRW amount they state (e.g. 41만 2350원 → 412350). Never compute or guess krw from a foreign amount or a rate: if no KRW amount is given, put krw null and ask in reply for the KRW amount from the company system.",
+  "   - Only trips stated in MESSAGE. Skip trips already in TRIPS. A trip in trips must not also be put in events.",
+  "3) events: facts from the message that match NO row. They are remembered and matched later. They are remembered and matched later. Never repeat something here that you already handled in changes. Fields of an event:",
   ...ITEM_FIELDS.map((l) => `   ${l}`),
   "   Resolve today/yesterday from TODAY and set relative=false. For kind drive a km is needed; if it is missing do not create an event, tell them to use the '자차 출장 등록' button.",
-  "3) undo: true only when they ask to undo or cancel your last change.",
-  "4) reply: Korean, 해요체, plain words, at most 3 short sentences. Answer questions from ROWS and TOTALS (use TOTALS for sums, never add up yourself). Ask when unclear. Do NOT describe or claim the edits: the app lists them itself. Use \"\" when there is nothing to add.",
+  "4) undo: true only when they ask to undo or cancel your last change.",
+  "5) reply: Korean, 해요체, plain words, at most 3 short sentences. Answer questions from ROWS and TOTALS (use TOTALS for sums, never add up yourself). Ask when unclear. Do NOT describe or claim the edits: the app lists them itself. Use \"\" when there is nothing to add.",
   "",
-  "You cannot change amounts, dates or receipts; say so if asked. Business-trip days: put them in events as kind trip and say they can confirm with the button below. The overseas daily allowance is not decided yet, so it cannot be added. Downloading is done with the button at the bottom right. For things unrelated to expenses, politely say you only help with this report.",
+  "You cannot change amounts, dates or receipts; say so if asked. Downloading is done with the button at the bottom right. For things unrelated to expenses, politely say you only help with this report.",
   "Romanize Korean person names, use official English company names, and never invent facts.",
-  'Reply as JSON: {"changes":[{"i":0,"description":"","category":"","remove":false}],"events":[],"undo":false,"reply":""}',
+  'Reply as JSON: {"changes":[{"i":0,"description":"","category":"","remove":false}],"trips":[],"events":[],"undo":false,"reply":""}',
   `CATEGORIES (Korean name in brackets): ${ALL_CATEGORIES.map((c) => `${c} [${CATEGORY_KO[c]}]`).join(" | ")}`,
 ].join("\n");
 
@@ -45,6 +49,11 @@ export async function POST(req: NextRequest) {
   }));
   const notes = list(body.notes, 60).map((n: any) => ({ date: cleanText(n?.date, 10), text: cleanText(n?.text, 100) }));
   const totals = list(body.totals, 60).map((t) => cleanText(t, 120));
+  const trips = list(body.trips, 60).map((t: any) => ({
+    start: day(t?.start),
+    end: day(t?.end),
+    ...(t?.country ? { abroad: true, country: cleanText(t.country, 40) } : null),
+  }));
   try {
     const p = await askSmartJson(
       "edit",
@@ -53,6 +62,7 @@ export async function POST(req: NextRequest) {
         `TODAY: ${day(body.today) || "?"}\nPayment period: ${day(body.from) || "?"} to ${day(body.to) || "?"}`,
         `ROWS: ${JSON.stringify(rows)}`,
         `TOTALS: ${JSON.stringify(totals)}`,
+        `TRIPS (already registered for the travel allowance): ${JSON.stringify(trips)}`,
         `NOTES: ${JSON.stringify(notes)}`,
         `HISTORY: ${JSON.stringify(history)}`,
         `MESSAGE:\n${message}`,
@@ -73,6 +83,14 @@ export async function POST(req: NextRequest) {
       });
     return NextResponse.json({
       changes,
+      trips: (Array.isArray(p.trips) ? p.trips : []).slice(0, 20).flatMap((t: any) => {
+        const start = day(t?.start);
+        const end = day(t?.end) || start;
+        if (!start || end < start) return [];
+        const abroad = t?.abroad === true;
+        const krw = Number(String(t?.krw ?? "").replace(/[^0-9]/g, ""));
+        return [{ start, end, abroad, country: abroad ? cleanText(t?.country, 40) : "", krw: abroad && krw > 0 ? krw : null }];
+      }),
       events: cleanItems(p.events),
       undo: p.undo === true,
       reply: typeof p.reply === "string" ? p.reply.trim().slice(0, 600) : "",

@@ -10,6 +10,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.3.0",
+    date: "2026-12-22",
+    changes: [
+      "AI에게 \"12~13일 부산 출장 다녀왔어\", \"베트남 출장 412,350원으로 넣어줘\"처럼 말하면 출장 일비를 바로 넣어요 (되돌리기 가능)",
+    ],
+  },
+  {
     version: "3.2.0",
     date: "2026-12-22",
     changes: [

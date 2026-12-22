@@ -1783,8 +1783,8 @@ export default function Home() {
     if (gone.length > 0) setRemovedIds((prev) => [...prev, ...gone]);
   }
   // 답을 기다리는 동안 화면이 바뀔 수 있으므로, 적용할 때는 늘 지금 값을 본다
-  const live = useRef({ rows: editable, edits: descEdits, chat });
-  live.current = { rows: editable, edits: descEdits, chat };
+  const live = useRef({ rows: editable, edits: descEdits, chat, trips });
+  live.current = { rows: editable, edits: descEdits, chat, trips };
 
   const chatBusy = chat.some((m) => m.busy);
   async function sendChat(text: string) {
@@ -1815,6 +1815,7 @@ export default function Home() {
           rows: aiRowsOf(),
           totals,
           notes: recItems.map((x) => ({ date: x.date, text: x.text })),
+          trips: trips.map((t) => ({ start: t.start, end: t.end, country: t.abroad?.country || "" })),
           history: chat
             .filter((m) => m.text || m.changes?.length)
             .slice(-6)
@@ -1837,11 +1838,11 @@ export default function Home() {
       if (run !== chatRun.current) return;
       if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
       if (data.undo) {
-        const lastDone = [...live.current.chat].reverse().find((m) => m.changes?.length && !m.undone);
+        const lastDone = [...live.current.chat].reverse().find((m) => (m.changes?.length || m.trips?.length) && !m.undone);
         if (lastDone) undoChat(lastDone.id);
         return finish({
           text: lastDone
-            ? `마지막에 고친 것을 되돌렸어요: ${lastDone.changes![0].title}${lastDone.changes!.length > 1 ? ` 외 ${lastDone.changes!.length - 1}건` : ""}`
+            ? `마지막에 고친 것을 되돌렸어요: ${[...(lastDone.changes || []).map((c) => c.title), ...(lastDone.trips || []).map((t) => t.label)][0]}${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) > 1 ? ` 외 ${(lastDone.changes?.length || 0) + (lastDone.trips?.length || 0) - 1}건` : ""}`
             : "되돌릴 것이 없어요.",
         });
       }
@@ -1872,6 +1873,28 @@ export default function Home() {
         },
       );
       applyEdits(changes);
+      // 출장 일비: 국내는 날짜만, 해외는 나라와 원화 금액까지 말했을 때만 넣는다. 이미 있는 날짜는 건너뛴다.
+      const have = live.current.trips;
+      const domesticDays = new Set(tripDays(have.filter((t) => !t.abroad)));
+      const addTrips: NonNullable<ChatMsg["trips"]> = [];
+      for (const t of (data.trips || []) as { start: string; end: string; abroad: boolean; country: string; krw: number | null }[]) {
+        const days = tripDays([{ start: t.start, end: t.end }]);
+        const label = daysLabel(days);
+        if (!t.abroad) {
+          if (days.every((d) => domesticDays.has(d))) continue;
+          days.forEach((d) => domesticDays.add(d));
+          addTrips.push({ start: t.start, end: t.end, label: `${label} · 국내 ${days.length}일 × 60,000원 = ${fmt(days.length * 60_000)}원` });
+        } else if (t.country && t.krw) {
+          if (have.some((x) => x.abroad && x.start === t.start && x.end === t.end)) continue;
+          addTrips.push({
+            start: t.start,
+            end: t.end,
+            abroad: { country: t.country, krw: t.krw },
+            label: `🌏 ${t.country} ${label} · ${fmt(t.krw)}원`,
+          });
+        }
+      }
+      if (addTrips.length > 0) setTrips((prev) => [...prev, ...addTrips.map(({ start, end, abroad }) => (abroad ? { start, end, abroad } : { start, end }))]);
       // 결제와 맞지 않는 이야기는 기억해 두고, 나중에 영수증이 들어오면 짝짓는다
       const events = (data.events || []) as Omit<RecItem, "id" | "unsure">[];
       const squash = (t: string) => t.replace(/\s/g, "");
@@ -1898,13 +1921,16 @@ export default function Home() {
       }
       finish({
         changes,
+        trips: addTrips,
         fileId: events.length > 0 ? reply.id : undefined,
         text:
           data.reply ||
-          (changes.length + events.length > 0
+          (changes.length + events.length + addTrips.length > 0
             ? ""
             : data.changes?.length
               ? "이미 그렇게 되어 있어요."
+              : data.trips?.length
+                ? "이미 등록된 출장이에요."
               : "바꿀 결제를 찾지 못했어요. 날짜나 가게 이름을 함께 말해 주세요."),
       });
     } catch (e) {
@@ -1926,6 +1952,16 @@ export default function Home() {
     for (const c of list) if (c.category && live.current.rows.find((p) => p.id === c.id)?.category === c.category) setRowsCategory([c.id], c.prevCategory);
     const removed = list.filter((c) => c.remove).map((c) => c.id);
     if (removed.length > 0) setRemovedIds((prev) => prev.filter((i) => !removed.includes(i)));
+    const added = live.current.chat.find((m) => m.id === msgId)?.trips || [];
+    if (added.length > 0)
+      setTrips((prev) => {
+        const left = [...prev];
+        for (const a of added) {
+          const i = left.findIndex((x) => x.start === a.start && x.end === a.end && !!x.abroad === !!a.abroad);
+          if (i >= 0) left.splice(i, 1);
+        }
+        return left;
+      });
     setChat((prev) => prev.map((m) => (m.id === msgId ? { ...m, undone: true } : m)));
   }
 
