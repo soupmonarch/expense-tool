@@ -46,6 +46,7 @@ import {
 } from "@/lib/descMemory";
 import CategoryPicker from "@/components/CategoryPicker";
 import InfoTip from "@/components/InfoTip";
+import CalendarConnect, { CAL_LABEL, type CalProvider } from "@/components/CalendarConnect";
 import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
 import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
@@ -266,9 +267,8 @@ export default function Home() {
   useEffect(() => setDescMemory(loadDescMemory()), []);
   // 검토 화면에서 삭제한 행 id: 엑셀·영수증 PDF·합계에서 뺀다 (되돌리기 가능)
   const [removedIds, setRemovedIds] = useState<number[]>([]);
-  // 실험실: iSungrow(DingTalk) 캘린더 (비밀번호는 화면 메모리에만, 저장하지 않음)
-  const [calUser, setCalUser] = useState("");
-  const [calPass, setCalPass] = useState("");
+  // 실험실: 캘린더 (iSungrow / Apple / 삼성·Google). 연결 칸은 CalendarConnect
+  const [calProvider, setCalProvider] = useState<CalProvider>("isungrow");
   const [calEvents, setCalEvents] = useState<CalEvent[] | null>(null);
   const [calRange, setCalRange] = useState("");
   const [calSource, setCalSource] = useState<{ calendars: number; received: number } | null>(null);
@@ -1422,14 +1422,14 @@ export default function Home() {
     );
   }
 
-  async function loadCalendar() {
+  async function loadCalendar(provider: CalProvider, login?: { user: string; password: string }): Promise<boolean> {
     const days = finalizeRows()
       .map((p) => descDate(p.date).replace(/\./g, "-"))
       .filter(Boolean)
       .sort();
     if (days.length === 0) {
       setCalError("결제 날짜가 있는 항목이 없어요.");
-      return;
+      return false;
     }
     const from = days[0];
     const to = days[days.length - 1];
@@ -1439,7 +1439,7 @@ export default function Home() {
       const res = await fetch("/api/calendar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user: calUser.trim(), password: calPass.trim(), from, to }),
+        body: JSON.stringify({ provider, ...login, from, to }),
       });
       const data = await readJsonSafe(res);
       if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
@@ -1447,9 +1447,11 @@ export default function Home() {
       setCalEvents((data.events || []) as CalEvent[]);
       setCalSource({ calendars: Number(data.calendars) || 0, received: Number(data.received) || 0 });
       setCalRange(`${from.slice(5).replace("-", ".")} ~ ${to.slice(5).replace("-", ".")}`);
-      setCalPass(""); // 다 읽었으면 비밀번호는 바로 지운다
+      setCalProvider(provider);
+      return true;
     } catch (e) {
       setCalError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       setCalLoading(false);
     }
@@ -1568,7 +1570,7 @@ export default function Home() {
           by,
           mode,
           device: getDeviceId(),
-          calendar: calEvents ? "isungrow" : "",
+          calendar: calEvents ? calProvider : "",
         }),
       });
       if (!res.ok) {
@@ -2032,6 +2034,7 @@ export default function Home() {
         setRecNew(reply.id);
       }
       finish({
+        logId: data.logId,
         changes,
         trips: addTrips,
         done,
@@ -2053,6 +2056,13 @@ export default function Home() {
   }
   // 그 말로 바꾼 것만 되돌린다. 그 뒤에 사용자가 다시 고친 줄은 건드리지 않는다.
   function undoChat(msgId: string) {
+    const logId = live.current.chat.find((m) => m.id === msgId)?.logId;
+    if (logId)
+      void fetch("/api/chat/undone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: logId }),
+      }).catch(() => undefined);
     const list = live.current.chat.find((m) => m.id === msgId)?.changes || [];
     setDescEdits((prev) => {
       const next = { ...prev };
@@ -2243,66 +2253,8 @@ export default function Home() {
   }
   const calendarForm = (
     <div>
-      <div style={{ ...phoneHead, fontSize: 12.5, fontWeight: 400, color: T.textMuted }}>
-        <span>ID·비밀번호 받는 방법</span>
-        <InfoTip label="iSungrow 캘린더 연결 설명">
-          <div>
-            결제 시간과 가까운 일정이 각 줄에 <b>📅 후보</b>로 나오고, 고르면 Description이{" "}
-            <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면
-            자동으로 채워요.
-          </div>
-          <div style={calTipHead}>ID·비밀번호 받는 방법 (iSungrow)</div>
-          <ol style={calSteps}>
-            <li><b>Calendar</b> 탭으로 이동</li>
-            <li>좌측 하단 <b>캘린더 설정</b> 클릭</li>
-            <li><b>동기화</b> 탭 선택</li>
-            <li><b>다른 캘린더로 동기화</b> 선택</li>
-            <li>
-              사용 중인 기기를 <b>Windows</b>로 선택하고 <b>CalDAV 계정 가져오기</b> 클릭
-            </li>
-            <li>뜨는 <b>ID</b>와 <b>비밀번호</b>를 복사해 아래 칸에 붙여넣기</li>
-          </ol>
-          <ul style={calNotes}>
-            <li>값은 가져올 때마다 바뀌고 사람마다 달라요. 로그인에 실패하면 다시 가져와 주세요.</li>
-            <li>비밀번호는 저장하지 않고, 일정은 읽기만 해요.</li>
-            <li>한글·중국어 일정 제목·장소는 영어로 바꾸기 위해 자동으로 OpenAI에 전송돼요.</li>
-          </ul>
-        </InfoTip>
-        <span style={labBadge}>실험실</span>
-      </div>
-      <div style={calBody} />
       {!calEvents ? (
-        <form
-          style={calForm}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (calUser.trim() && calPass.trim() && !calLoading) loadCalendar();
-          }}
-        >
-          <span style={calServer}>calendar.dingtalk.com</span>
-          <input
-            style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
-            placeholder="ID"
-            autoComplete="off"
-            value={calUser}
-            onChange={(e) => setCalUser(e.target.value)}
-          />
-          <input
-            style={{ ...manualInput, flex: "1 1 140px", minWidth: 0 }}
-            type="password"
-            placeholder="비밀번호"
-            autoComplete="new-password"
-            value={calPass}
-            onChange={(e) => setCalPass(e.target.value)}
-          />
-          <button
-            type="submit"
-            style={calUser.trim() && calPass.trim() && !calLoading ? calBtn : calBtnOff}
-            disabled={!calUser.trim() || !calPass.trim() || calLoading}
-          >
-            {calLoading ? "불러오는 중…" : "일정 불러오기"}
-          </button>
-        </form>
+        <CalendarConnect loading={calLoading} onLoad={loadCalendar} />
       ) : (
         (() => {
           const all = [...finalExpense, ...finalTravel];
@@ -2312,7 +2264,7 @@ export default function Home() {
             <div style={calDone}>
               <div style={calDoneRow}>
                 <span>
-                  ✅ {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
+                  ✅ {CAL_LABEL[calProvider]} {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
                   <b>{fmt(hit)}건</b>
                 </span>
                 <button
@@ -2325,7 +2277,7 @@ export default function Home() {
                     );
                   }}
                 >
-                  연결 끊기
+                  {calProvider === "isungrow" ? "연결 끊기" : "닫기"}
                 </button>
               </div>
               {calEvents.length === 0 && calSource && (
@@ -2638,7 +2590,7 @@ export default function Home() {
                         setRecFocus(calKey(c.cal as CalEvent));
                       }}
                     >
-                      📅 {c.cal.allDay ? "종일" : c.cal.start.slice(11)} {c.cal.title || "iSungrow"}
+                      📅 {c.cal.allDay ? "종일" : c.cal.start.slice(11)} {c.cal.title || CAL_LABEL[calProvider]}
                     </button>
                   )}
                 </div>
@@ -4534,19 +4486,7 @@ const calChip: CSSProperties = {
   whiteSpace: "nowrap",
 };
 const calAutoNote: CSSProperties = { fontSize: 11.5, color: T.primary, fontWeight: 600, marginTop: 4 };
-const calTipHead: CSSProperties = { marginTop: 8, fontWeight: 700, color: T.text };
 const calBody: CSSProperties = { height: 10 };
-const calSteps: CSSProperties = { margin: "4px 0 8px", paddingLeft: 20 };
-const calNotes: CSSProperties = { margin: 0, paddingLeft: 18, lineHeight: 1.6, color: T.textMuted, fontSize: 12 };
-const calForm: CSSProperties = { display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" };
-const calServer: CSSProperties = {
-  fontSize: 12,
-  color: T.textMuted,
-  padding: "7px 9px",
-  borderRadius: 7,
-  background: T.surface,
-  border: `1px solid ${T.divider}`,
-};
 const calBtn: CSSProperties = {
   padding: "7px 12px",
   borderRadius: 7,
@@ -4557,7 +4497,6 @@ const calBtn: CSSProperties = {
   fontWeight: 600,
   cursor: "pointer",
 };
-const calBtnOff: CSSProperties = { ...calBtn, background: T.borderStrong, cursor: "not-allowed" };
 const calDone: CSSProperties = { fontSize: 13, color: T.textSub };
 const calDoneRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
 const calLink: CSSProperties = {
@@ -4585,15 +4524,6 @@ const calForeign: CSSProperties = {
 };
 const calErr: CSSProperties = { marginTop: 8, fontSize: 12.5, color: T.danger, fontWeight: 600 };
 // 실험실: 통신비 추가
-const labBadge: CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  color: T.ai,
-  background: T.aiBg,
-  border: `1px solid ${T.aiBorder}`,
-  borderRadius: 6,
-  padding: "1px 6px",
-};
 const phoneBox: CSSProperties = {
   position: "relative",
   marginTop: 14,

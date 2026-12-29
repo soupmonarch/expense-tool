@@ -35,6 +35,7 @@ export interface ChatMsg {
   done?: string[]; // 그 밖에 한 일 (다시 넣기, 자차 출장, 통신비, 설정 …)
   revert?: ChatRevert; // 되돌릴 때 쓸 이전 값
   undone?: boolean;
+  logId?: string; // 수집한 대화 번호 (되돌리면 표시한다)
 }
 export interface ChatRevert {
   restored?: number[];
@@ -66,7 +67,7 @@ export default function ChatPanel({
   results: Record<string, { filled: number; maybe: number }>;
   focus: string | null; // 출처를 눌러 보러 온 기록 id
   offers: ImportOffer[];
-  calendar: ReactNode; // iSungrow 연결 칸
+  calendar: ReactNode; // 캘린더 연결 칸
   calendarOn: boolean;
   calendarFocus: string | null; // 출처를 눌러 보러 온 일정
   visible: boolean;
@@ -92,9 +93,8 @@ export default function ChatPanel({
     <div style={{ width: "100%" }}>
       <div style={calBox}>
         <button type="button" style={calToggle} aria-expanded={calOpen} onClick={() => setCalOpen(!calOpen)}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/isungrow.png" alt="" width={18} height={18} style={{ borderRadius: 4 }} />
-          <span style={{ flex: 1 }}>iSungrow 캘린더 연동하기{calendarOn ? " ✅" : ""}</span>
+          <span aria-hidden>📅</span>
+          <span style={{ flex: 1 }}>내 캘린더 연동하기{calendarOn ? " ✅" : ""}</span>
           <span style={{ color: T.textFaint }}>{calOpen ? "▾" : "▸"}</span>
         </button>
         {calOpen && <div style={{ padding: "0 12px 12px" }}>{calendar}</div>}
@@ -112,7 +112,9 @@ export default function ChatPanel({
           <br />· 메모, 표, PDF, 엑셀, 사진, 녹음은 끌어다 놓기
         </div>
         <div style={{ ...hint, marginTop: 6 }}>
-          🔒 적은 글, 넣은 자료, 결제 목록은 AI(OpenAI)로 보내 읽기만 하고 이 사이트에는 저장하지 않아요. 다른 사람 목소리가
+          <b>개선을 위해 대화내용이 수집됩니다.</b>
+          <br />
+          🔒 적은 글, 넣은 자료, 결제 목록은 AI(OpenAI)로 보내 읽어요. 넣은 파일은 이 사이트에 저장하지 않아요. 다른 사람 목소리가
           담긴 녹음은 동의를 받고 넣어 주세요.
         </div>
       </div>

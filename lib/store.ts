@@ -32,6 +32,8 @@ const kv = new Proxy({} as ReturnType<typeof createClient>, {
   },
 });
 
+export { kv as kvStore };
+
 const HASH = "expense_merchant_categories";
 const memory = new Map<string, string>();
 

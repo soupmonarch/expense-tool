@@ -10,6 +10,8 @@ import { T } from "@/lib/theme";
 import { categoryLabel } from "@/lib/categoryLabels";
 import { historyLabel } from "@/lib/gateways";
 import AdminUsage from "@/components/AdminUsage";
+import AdminChat from "@/components/AdminChat";
+import type { ChatLog } from "@/lib/chatLog";
 import type { AiUsageRow } from "@/lib/aiUsage";
 
 interface Item {
@@ -72,7 +74,7 @@ function fmtAt(iso: string): string {
     minute: "2-digit",
   });
 }
-const CALENDAR_LABEL: Record<string, string> = { isungrow: "iSungrow" };
+const CALENDAR_LABEL: Record<string, string> = { isungrow: "iSungrow", apple: "Apple", google: "삼성·Google" };
 // 이 사람이 다운로드할 때 연결해 둔 적 있는 캘린더 이름들
 function calendarsOf(u: User): string {
   const kinds = new Set(u.downloads.map((d) => d.calendar).filter((c): c is string => !!c));
@@ -99,7 +101,8 @@ export default function AdminPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [openDl, setOpenDl] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<"users" | "usage">("users");
+  const [tab, setTab] = useState<"users" | "usage" | "chat">("users");
+  const [chats, setChats] = useState<ChatLog[]>([]);
   const [aiUsage, setAiUsage] = useState<AiUsageRow[]>([]);
 
   async function load() {
@@ -113,6 +116,7 @@ export default function AdminPage() {
     }
     setUsers(data.users || []);
     setAiUsage(data.aiUsage || []);
+    setChats(data.chats || []);
     setTotals(data.totals || { users: 0, downloads: 0, amount: 0 });
     setState("ready");
   }
@@ -138,6 +142,7 @@ export default function AdminPage() {
   async function logout() {
     await fetch("/api/admin/login", { method: "DELETE" });
     setUsers([]);
+    setChats([]);
     setSelected(null);
     setState("login");
   }
@@ -202,9 +207,14 @@ export default function AdminPage() {
           <button style={tab === "usage" ? tabOn : tabOff} aria-pressed={tab === "usage"} onClick={() => setTab("usage")}>
             전체 사용량
           </button>
+          <button style={tab === "chat" ? tabOn : tabOff} aria-pressed={tab === "chat"} onClick={() => setTab("chat")}>
+            AI 대화
+          </button>
         </div>
 
-        {tab === "usage" ? (
+        {tab === "chat" ? (
+          <AdminChat chats={chats} />
+        ) : tab === "usage" ? (
           <AdminUsage users={users} ai={aiUsage} />
         ) : (
         <>

@@ -10,6 +10,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.5.0",
+    date: "2026-12-29",
+    changes: [
+      "Apple 캘린더(iCloud)와 삼성·Google 캘린더도 연결할 수 있어요. 한 번 연결하면 다음부터는 '일정 불러오기'만 누르면 돼요",
+      "앱 암호와 Google 토큰은 암호화해서만 저장해요. iSungrow 비밀번호는 지금처럼 저장하지 않아요",
+      "개선을 위해 AI와 나눈 대화내용이 수집됩니다 (90일 보관, 누가 말했는지와 넣은 파일은 남기지 않아요)",
+    ],
+  },
+  {
     version: "3.4.0",
     date: "2026-12-22",
     changes: [

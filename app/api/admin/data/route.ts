@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isAdmin } from "@/lib/adminAuth";
 import { getAllUsage, getHistory, kvEnabled, type UsageItem } from "@/lib/store";
 import { getAiUsage } from "@/lib/aiUsage";
+import { getChatLogs } from "@/lib/chatLog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,7 +48,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "관리자 로그인이 필요해요." }, { status: 401 });
   }
   try {
-    const [usage, history, aiUsage] = await Promise.all([getAllUsage(), getHistory(1000), getAiUsage()]);
+    const [usage, history, aiUsage, chats] = await Promise.all([getAllUsage(), getHistory(1000), getAiUsage(), getChatLogs()]);
     const users = new Map<string, AdminUser>();
     const keyOf = (o: { device?: string; ip?: string; by?: string }) =>
       o.device
@@ -137,6 +138,7 @@ export async function GET(req: NextRequest) {
         amount: sumUnique([...users.values()].flatMap((u) => u.downloads)),
       },
       aiUsage,
+      chats,
       persistent: kvEnabled(),
     });
   } catch (err: any) {
