@@ -2400,7 +2400,7 @@ export default function Home() {
           {tab(
             "records",
             <>
-              <Yanggwang size={20} /> 양광이{reading || chatBusy ? " …" : ""}
+              <Yanggwang size={20} /> AI 양광이{reading || chatBusy ? " …" : ""}
             </>,
           )}
         </div>
@@ -3046,7 +3046,13 @@ export default function Home() {
         </button>
 
         {(loading || downloading) && progress && (
-          <div style={progressBox}>⏳ {progress}</div>
+          <div style={busyBox} role="status">
+            <div style={{ padding: "10px 14px 12px" }}>
+              <b style={{ fontSize: 14, color: T.text }}>양광이가 열심히 정리하고 있어요…</b>
+              <div style={{ marginTop: 3 }}>⏳ {progress}</div>
+            </div>
+            <img src="/yanggwang-busy.webp" alt="" width={1536} height={1024} style={busyImg} />
+          </div>
         )}
 
         {error && <div style={errBox}>{error}</div>}
@@ -4137,11 +4143,12 @@ const errBox: CSSProperties = {
   color: T.danger,
   fontSize: 13,
 };
-const progressBox: CSSProperties = {
+const busyImg: CSSProperties = { display: "block", width: "100%", maxWidth: 390, height: "auto", margin: "0 auto 14px", borderRadius: 10 };
+const busyBox: CSSProperties = {
   marginTop: 4,
   marginBottom: 12,
-  padding: "10px 12px",
-  borderRadius: 8,
+  overflow: "hidden",
+  borderRadius: 12,
   background: T.primaryBg,
   color: T.primary,
   fontSize: 13,

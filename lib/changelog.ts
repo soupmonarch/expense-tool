@@ -10,6 +10,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.5.2",
+    date: "2026-12-30",
+    changes: [
+      "'양광이' 탭 이름을 'AI 양광이'로 바꿨어요",
+      "분류하거나 엑셀을 만드는 동안 열심히 정리하는 양광이가 나와요. 사용 설명서 맨 위에서도 만날 수 있어요",
+    ],
+  },
+  {
     version: "3.5.1",
     date: "2026-12-30",
     changes: [

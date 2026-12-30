@@ -36,6 +36,19 @@ export default function GuidePage() {
           </div>
         </header>
 
+        <figure style={{ margin: "0 0 20px" }}>
+          <img
+            src="/yanggwang-busy.webp"
+            alt="영수증 더미 속에서 땀 흘리며 정리하는 양광이"
+            width={1536}
+            height={1024}
+            style={{ display: "block", width: "100%", maxWidth: 480, height: "auto", margin: "0 auto", borderRadius: 14 }}
+          />
+          <figcaption style={{ marginTop: 10, textAlign: "center", fontSize: 15, fontWeight: 700 }}>
+            영수증 정리, 이제 양광이한테 맡기세요!
+          </figcaption>
+        </figure>
+
         <div style={flow}>
           {["파일 올리기", "검토", "다운로드"].map((s, i) => (
             <div key={s} style={flowStep}>
@@ -264,9 +277,9 @@ export default function GuidePage() {
             누르면 직접 고칠 수 있어요. 한글이 섞여 있으면 &lsquo;영어로 고쳐 주세요&rsquo;가 떠요.
           </p>
 
-          <h3 style={h3}>⑥ 양광이에게 말하기</h3>
+          <h3 style={h3}>⑥ AI 양광이에게 말하기</h3>
           <p style={p}>
-            <b>양광이</b>는 우리 회사 마스코트 이름을 붙인 AI예요. 검토 창 오른쪽 <b>양광이</b> 탭에 대화하듯 적으면 알아서 적용돼요. 바꾼 내용은 대화에 남고 <b>되돌리기</b>를 누르면
+            <b>양광이</b>는 우리 회사 마스코트 이름을 붙인 AI예요. 검토 창 오른쪽 <b>AI 양광이</b> 탭에 대화하듯 적으면 알아서 적용돼요. 바꾼 내용은 대화에 남고 <b>되돌리기</b>를 누르면
             원래대로 돌아가요.
           </p>
           <ul style={ul}>
