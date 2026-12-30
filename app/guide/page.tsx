@@ -131,7 +131,7 @@ export default function GuidePage() {
             <li>원화가 찍혀 있지 않은 현지 영수증(위안화만 있는 发票 등)은 그 통화 그대로 들어가요.</li>
           </ul>
           <p style={p}>파일을 올린 뒤 <b>분류하기</b>를 누르면 끝이에요.</p>
-          <Shot src="/guide/01-upload.webp" w={1368} h={1052} narrow>
+          <Shot src="/guide/01-upload.webp" w={1368} h={1056} narrow>
             첫 화면 — 엑셀과 영수증 PDF를 한 칸에 올린 모습
           </Shot>
         </Section>
@@ -142,7 +142,7 @@ export default function GuidePage() {
             영수증 PDF를 올리면 파일 목록 아래에 <b>AI가 영수증을 읽어요</b>와 지금 쓰는 AI 모델 이름이 한 줄로
             표시돼요. 스캔하거나 인쇄한 PDF, 처음 보는 양식도 잘 읽어요.
           </p>
-          <Shot src="/guide/07-reader.webp" w={1280} h={98}>
+          <Shot src="/guide/07-reader.webp" w={1296} h={94}>
             AI 읽기 표시와 &lsquo;OCR로 바꾸기&rsquo;
           </Shot>
           <ul style={ul}>
@@ -164,8 +164,8 @@ export default function GuidePage() {
             분류가 끝나면 <b>검토 창</b>이 바로 열려요. 이 창에 보이는 그대로 엑셀이 만들어지니, 여기서 한 번만
             확인하면 돼요.
           </p>
-          <Shot src="/guide/02-review.webp" w={2256} h={1626}>
-            검토 창 — 왼쪽은 요약·확인할 항목·전체 목록, 오른쪽은 고른 줄에 붙을 영수증
+          <Shot src="/guide/02-review.webp" w={2496} h={1824}>
+            검토 창 — 왼쪽은 요약·확인할 항목·전체 목록, 오른쪽은 영수증·캘린더·AI 양광이 탭
           </Shot>
           <ul style={ul}>
             <li>
@@ -208,7 +208,7 @@ export default function GuidePage() {
               </tr>
             </tbody>
           </table>
-          <Shot src="/guide/03-needs-check.webp" w={1224} h={1414} narrow>
+          <Shot src="/guide/03-needs-check.webp" w={1362} h={1414} narrow>
             확인 필요 항목 — 결제대행사, 처음 보는 가맹점, AI 자동 분류
           </Shot>
 
@@ -218,7 +218,7 @@ export default function GuidePage() {
             오른쪽 주황 칸이 <b style={{ color: T.travel }}>Travel</b>이에요. 위쪽 검색창에 &lsquo;택시&rsquo;,
             &lsquo;주차&rsquo;처럼 한글로 찾거나, 자주 쓰는 분류를 바로 눌러도 돼요.
           </p>
-          <Shot src="/guide/04-picker.webp" w={1172} h={1166} narrow>
+          <Shot src="/guide/04-picker.webp" w={1310} h={1166} narrow>
             분류 선택 — 검색, 자주 쓰는 분류, Expense / Travel 두 칸
           </Shot>
           <Tip>
@@ -249,10 +249,10 @@ export default function GuidePage() {
             표시돼요.
           </p>
           <div style={twoShots}>
-            <Shot src="/guide/05-list-expense.webp" w={1224} h={978}>
+            <Shot src="/guide/05-list-expense.webp" w={1410} h={1356}>
               Expense 목록
             </Shot>
-            <Shot src="/guide/05-list-travel.webp" w={1224} h={614}>
+            <Shot src="/guide/05-list-travel.webp" w={1410} h={860}>
               Travel 목록
             </Shot>
           </div>
@@ -282,6 +282,9 @@ export default function GuidePage() {
             <b>양광이</b>는 우리 회사 마스코트 이름을 붙인 AI예요. 검토 창 오른쪽 <b>AI 양광이</b> 탭에 대화하듯 적으면 알아서 적용돼요. 바꾼 내용은 대화에 남고 <b>되돌리기</b>를 누르면
             원래대로 돌아가요.
           </p>
+          <Shot src="/guide/11-yanggwang.webp" w={2496} h={1824}>
+            AI 양광이 탭 — 점심을 누구와 먹었는지 말하면 왼쪽 Description이 바뀌어요
+          </Shot>
           <ul style={ul}>
             <li>
               있었던 일: <b>8일 저녁은 삼성물산 김 부장님이랑 먹었어</b>
@@ -323,6 +326,9 @@ export default function GuidePage() {
             <b>📅 후보</b>로 나와요. 식대 결제 앞뒤 1시간 안에 일정이 하나뿐이면 자동으로 채워요. 맞는 일정을 누르면 Description이 <b>Meeting with A (2026.12.08)</b>처럼 바뀌어요.
             택시·교통비는 장소가 있으면 <b>Transportation to 목적지 - A (2026.12.08)</b>처럼 써요. 자동으로 채워진 것도 꼭 확인해 주세요.
           </p>
+          <Shot src="/guide/10-calendar.webp" w={2496} h={1824}>
+            캘린더 탭 — 불러온 일정이 결제 아래에 후보로 나와요
+          </Shot>
           <p style={{ ...p, fontWeight: 700 }}>iSungrow</p>
           <ol style={ul}>
             <li>iSungrow에서 <b>Calendar</b> 탭으로 이동해요.</li>
@@ -404,7 +410,7 @@ export default function GuidePage() {
             누르세요. 이름은 이용 기록에 남고, 사번(선택)을 적으면 엑셀의 Service Objective 칸에 모든 줄에 들어가요. 한 번 적으면 이
             브라우저가 기억해요.
           </p>
-          <Shot src="/guide/06-review-done.webp" w={2256} h={1626}>
+          <Shot src="/guide/06-review-done.webp" w={2496} h={1824}>
             분류를 모두 고른 뒤 — 오른쪽 아래 버튼으로 다운로드
           </Shot>
           <p style={p}>
@@ -419,13 +425,13 @@ export default function GuidePage() {
             <ZipFile badge="TXT" color="#5f6873" name="영수증_리포트.txt" desc="짝짓기 결과·빠진 영수증" />
           </div>
           <Tip>
-            엑셀의 줄 순서와 영수증 PDF의 페이지 순서가 같아요. PDF 맨 위에는 (다운로드 버튼 옆 <b>영수증에 줄 번호 찍기</b>를 켜면) <b>Travel 3 · Excel row 7</b>처럼 몇 번째
+            엑셀의 줄 순서와 영수증 PDF의 페이지 순서가 같아요. PDF 맨 위에는 (다운로드 버튼 왼쪽 <b>영수증 표시</b>에서 <b>줄 번호</b>를 고르면) <b>Travel 3 · Excel row 7</b>처럼 몇 번째
             줄의 증빙인지 찍혀 있고, 한 결제에 서류가 여러 장이면 <b>Page 2 of 7</b>처럼 몇 장 중 몇 번째인지도 나와요. (Expense 쪽은 <b>Other 3</b>) 제출 전에 두 양식을 한 번씩 열어 확인해 주세요.
           </Tip>
           <p style={p}>
             검토 창을 닫았다면 첫 화면에 요약이 남아 있어요. <b>검토하기</b>를 누르면 다시 열 수 있어요.
           </p>
-          <Shot src="/guide/08-summary.webp" w={1304} h={440}>
+          <Shot src="/guide/08-summary.webp" w={1240} h={352}>
             검토 창을 닫았을 때 보이는 요약
           </Shot>
         </Section>
@@ -465,7 +471,7 @@ export default function GuidePage() {
             오른쪽 위 <b>☰ 메뉴 → 학습 데이터</b>에서 지금까지 저장된 &lsquo;가맹점 → 분류&rsquo;를 모두 볼 수 있어요. 검색,
             직접 추가·수정·삭제, 결제대행사로 옮기기, CSV 내보내기가 돼요.
           </p>
-          <Shot src="/guide/09-learned.webp" w={1848} h={1800}>
+          <Shot src="/guide/09-learned.webp" w={1848} h={1772}>
             학습 데이터 화면 (예시)
           </Shot>
           <Warn>여기서 고친 내용도 회사 모든 사람에게 바로 적용돼요.</Warn>

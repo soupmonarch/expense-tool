@@ -10,6 +10,11 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: "3.5.3",
+    date: "2026-12-30",
+    changes: ["사용 설명서의 화면 사진을 지금 화면으로 새로 찍고, 캘린더 탭과 AI 양광이 탭 사진을 넣었어요"],
+  },
+  {
     version: "3.5.2",
     date: "2026-12-30",
     changes: [
