@@ -1,6 +1,6 @@
 "use client";
 
-// 검토 창 오른쪽 'AI에게 말하기': 무엇이든 적거나 파일을 넣으면 알아서 적용하고, 한 일을 대화로 보여 준다.
+// 검토 창 오른쪽 '양광이'(회사 마스코트 이름을 붙인 AI): 무엇이든 적거나 파일을 넣으면 알아서 적용하고, 한 일을 대화로 보여 준다.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { T } from "@/lib/theme";
 import type { RecFile, RecItem } from "@/lib/records";
@@ -47,15 +47,17 @@ export interface ChatRevert {
   empNo?: string;
 }
 
+// 회사 마스코트 양광이 얼굴
+export function Yanggwang({ size = 18 }: { size?: number }) {
+  return <img src="/yanggwang.png" alt="" width={size} height={size} style={{ flexShrink: 0, verticalAlign: "middle" }} />;
+}
+
 export default function ChatPanel({
   messages,
   files,
   results,
   focus,
   offers,
-  calendar,
-  calendarOn,
-  calendarFocus,
   visible,
   onUndo,
   onSee,
@@ -67,16 +69,12 @@ export default function ChatPanel({
   results: Record<string, { filled: number; maybe: number }>;
   focus: string | null; // 출처를 눌러 보러 온 기록 id
   offers: ImportOffer[];
-  calendar: ReactNode; // 캘린더 연결 칸
-  calendarOn: boolean;
-  calendarFocus: string | null; // 출처를 눌러 보러 온 일정
   visible: boolean;
   onUndo: (msgId: string) => void;
   onSee: (id: number) => void;
   onRemove: (id: string) => void;
   onAsReceipt: (f: RecFile) => void;
 }) {
-  const [calOpen, setCalOpen] = useState(false);
   const end = useRef<HTMLDivElement | null>(null);
   const last = messages[messages.length - 1];
   const reading = files.filter((f) => f.status === "reading").length;
@@ -85,23 +83,14 @@ export default function ChatPanel({
     if (visible && last) end.current?.scrollIntoView({ block: "nearest" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, last?.busy, reading, offers.length, visible]);
-  useEffect(() => {
-    if (calendarFocus) setCalOpen(true);
-  }, [calendarFocus]);
 
   return (
     <div style={{ width: "100%" }}>
-      <div style={calBox}>
-        <button type="button" style={calToggle} aria-expanded={calOpen} onClick={() => setCalOpen(!calOpen)}>
-          <span aria-hidden>📅</span>
-          <span style={{ flex: 1 }}>내 캘린더 연동하기{calendarOn ? " ✅" : ""}</span>
-          <span style={{ color: T.textFaint }}>{calOpen ? "▾" : "▸"}</span>
-        </button>
-        {calOpen && <div style={{ padding: "0 12px 12px" }}>{calendar}</div>}
-        {calendarFocus && <div style={{ ...quote, ...hot, margin: "0 12px 12px" }}>📅 {calendarFocus}</div>}
-      </div>
-
-      <div style={bubbleAi}>
+      <div style={{ ...bubbleAi, marginTop: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+          <Yanggwang size={36} />
+          <b>안녕하세요, 양광이예요!</b>
+        </div>
         편하게 말해 주세요. 알아서 넣고, 바꾼 건 언제든 되돌릴 수 있어요.
         <div style={{ ...hint, marginTop: 4 }}>
           · 8일 저녁은 삼성물산 김 부장님이랑 먹었어
@@ -130,7 +119,11 @@ export default function ChatPanel({
           );
         return (
           <div key={m.id} style={bubbleAi} role="status">
-            {m.busy && <span style={{ color: T.textMuted }}>생각하는 중…</span>}
+            {m.busy && (
+              <span style={{ color: T.textMuted }}>
+                <Yanggwang size={18} /> 생각하는 중…
+              </span>
+            )}
             {m.changes && m.changes.length > 0 && (
               <Changes list={m.changes} undone={!!m.undone} onUndo={() => onUndo(m.id)} onSee={onSee} />
             )}
@@ -366,8 +359,8 @@ export function ChatInput({
       <textarea
         style={area}
         rows={Math.min(5, Math.max(1, text.split("\n").length, Math.ceil(text.length / 34)))}
-        aria-label="AI에게 말하기"
-        placeholder="AI에게 말하거나 자료를 넣어 주세요"
+        aria-label="양광이에게 말하기"
+        placeholder="양광이에게 말해 보세요"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -465,21 +458,6 @@ const btn: CSSProperties = {
   whiteSpace: "nowrap",
 };
 const btnMain: CSSProperties = { ...btn, border: "none", background: T.primary, color: T.surface, fontWeight: 600 };
-const calBox: CSSProperties = { position: "relative", border: `1px solid ${T.border}`, borderRadius: 10, background: T.surface };
-const calToggle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  width: "100%",
-  padding: "10px 12px",
-  border: "none",
-  background: "transparent",
-  textAlign: "left",
-  fontSize: 13.5,
-  fontWeight: 700,
-  color: T.text,
-  cursor: "pointer",
-};
 const offer: CSSProperties = {
   display: "flex",
   alignItems: "center",

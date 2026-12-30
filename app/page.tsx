@@ -46,13 +46,13 @@ import {
 } from "@/lib/descMemory";
 import CategoryPicker from "@/components/CategoryPicker";
 import InfoTip from "@/components/InfoTip";
-import CalendarConnect, { CAL_LABEL, type CalProvider } from "@/components/CalendarConnect";
+import CalendarConnect, { CAL_LABEL, CalLogo, type CalProvider } from "@/components/CalendarConnect";
 import TravelAllowanceDialog from "@/components/TravelAllowanceDialog";
 import CarAllowanceDialog, { type EnglishName } from "@/components/CarAllowanceDialog";
 import { fuelRow, missingOf, type CarTrip } from "@/lib/carAllowance";
 import { loadCarDraft, saveCarDraft } from "@/lib/carDraft";
 import type { StampMode } from "@/lib/pageTag";
-import ChatPanel, { ChatInput, type ChatChange, type ChatMsg, type ChatRevert, type ImportOffer } from "@/components/ChatPanel";
+import ChatPanel, { Yanggwang, ChatInput, type ChatChange, type ChatMsg, type ChatRevert, type ImportOffer } from "@/components/ChatPanel";
 import { CATEGORY_KO } from "@/lib/categoryLabels";
 import CheckDialog, { type AiIssue } from "@/components/CheckDialog";
 import { ruleIssues, type CheckRow } from "@/lib/precheck";
@@ -169,6 +169,23 @@ interface PhoneItem {
 
 // 캘린더 일정 구분용 키
 const calKey = (e: CalEvent) => `${e.start}|${e.title}`;
+// 불러온 일정 + 어느 캘린더에서 왔는지 (같은 일정이 두 곳에 있으면 하나로 합친다)
+type MyEvent = CalEvent & { from: CalProvider[] };
+function mergeCalendars(loaded: Partial<Record<CalProvider, { events: CalEvent[] }>>): MyEvent[] | null {
+  const kinds = (Object.keys(CAL_LABEL) as CalProvider[]).filter((c) => loaded[c]);
+  if (kinds.length === 0) return null;
+  const byKey = new Map<string, MyEvent>();
+  for (const c of kinds)
+    for (const e of loaded[c]!.events) {
+      const same = byKey.get(calKey(e));
+      if (!same) byKey.set(calKey(e), { ...e, from: [c] });
+      else if (!same.from.includes(c)) {
+        same.from.push(c);
+        same.location ||= e.location;
+      }
+    }
+  return [...byKey.values()].sort((a, b) => a.start.localeCompare(b.start));
+}
 // "16:05" → 965 (분)
 function toMinutes(t: string): number | null {
   const m = String(t || "").match(/(\d{1,2}):(\d{2})/);
@@ -268,10 +285,11 @@ export default function Home() {
   // 검토 화면에서 삭제한 행 id: 엑셀·영수증 PDF·합계에서 뺀다 (되돌리기 가능)
   const [removedIds, setRemovedIds] = useState<number[]>([]);
   // 실험실: 캘린더 (iSungrow / Apple / 삼성·Google). 연결 칸은 CalendarConnect
-  const [calProvider, setCalProvider] = useState<CalProvider>("isungrow");
-  const [calEvents, setCalEvents] = useState<CalEvent[] | null>(null);
-  const [calRange, setCalRange] = useState("");
-  const [calSource, setCalSource] = useState<{ calendars: number; received: number } | null>(null);
+  const [calLoaded, setCalLoaded] = useState<
+    Partial<Record<CalProvider, { events: CalEvent[]; range: string; calendars: number; received: number }>>
+  >({});
+  const calProviders = (Object.keys(CAL_LABEL) as CalProvider[]).filter((c) => calLoaded[c]);
+  const calEvents = useMemo(() => mergeCalendars(calLoaded), [calLoaded]);
   const [calLoading, setCalLoading] = useState(false);
   const [calError, setCalError] = useState<string | null>(null);
   const [calNames, setCalNames] = useState<Record<string, string>>({});
@@ -279,7 +297,8 @@ export default function Home() {
   // 내 기록: 사용자가 넣은 메모·표·PDF 에서 찾은 일들 (화면 메모리에만, 저장하지 않음)
   const [recFiles, setRecFiles] = useState<RecFile[]>([]);
   const recKeys = useRef<Set<string>>(new Set());
-  const [side, setSide] = useState<"receipt" | "records" | "closed" | null>(null); // 검토 창 오른쪽 탭 (closed: 휴대폰에서 접음)
+  const [side, setSide] = useState<"receipt" | "calendar" | "records" | "closed" | null>(null); // 검토 창 오른쪽 탭 (closed: 휴대폰에서 접음)
+  const [calHint, setCalHint] = useState(false); // 결제 목록 위 '캘린더를 불러와 보세요' 안내
   const [recFocus, setRecFocus] = useState<string | null>(null); // 출처를 눌러 보러 간 기록·일정
   const [recNew, setRecNew] = useState<string | null>(null); // 방금 넣은 자료
   // 영수증 PDF 맨 위에 찍을 것. 받은 뒤 엑셀 줄을 지우면 줄 번호가 어긋나므로 기본은 없음.
@@ -451,6 +470,7 @@ export default function Home() {
   useEffect(() => {
     try {
       setEmpNo(localStorage.getItem("expense_tool_emp_no") || "");
+      setCalHint(!localStorage.getItem("expense_tool_cal_hint_off"));
       const saved = localStorage.getItem("expense_tool_user_name");
       if (saved) setUserName(saved);
     } catch {
@@ -559,7 +579,7 @@ export default function Home() {
     setDescEdits({});
     setDescVariant({});
     setCalPick({});
-    setCalEvents(null);
+    setCalLoaded({});
     setRemovedIds([]);
     setCheckOk([]);
     chatRun.current++;
@@ -806,7 +826,7 @@ export default function Home() {
     setDescEdits({});
     setDescVariant({});
     setCalPick({});
-    setCalEvents(null);
+    setCalLoaded({});
     setRemovedIds([]);
     setCheckOk([]);
     chatRun.current++;
@@ -1167,8 +1187,8 @@ export default function Home() {
     }
   }
 
-  // 결제 시간과 가까운 캘린더 일정 (최대 3개). 시간 차 4시간 안 + 그날 종일 일정.
-  function calCandidates(p: Payload): CalEvent[] {
+  // 결제 시간과 가까운 캘린더 일정 (최대 8개, 가까운 순). 시간 차 4시간 안 + 그날 종일 일정.
+  function calCandidates(p: Payload): MyEvent[] {
     return scoredCandidates(p).map((x) => x.e);
   }
 
@@ -1190,7 +1210,7 @@ export default function Home() {
     return near.length === 1 ? calKey(near[0].e) : "";
   }
 
-  function scoredCandidates(p: Payload): { e: CalEvent; score: number }[] {
+  function scoredCandidates(p: Payload): { e: MyEvent; score: number }[] {
     if (!calEvents || p.id === undefined) return [];
     const day = descDate(p.date).replace(/\./g, "-");
     if (!day) return [];
@@ -1207,16 +1227,16 @@ export default function Home() {
         const gap = t < s ? s - t : t > en ? t - en : 0;
         return gap <= 240 ? { e, score: gap } : null;
       })
-      .filter((x): x is { e: CalEvent; score: number } => !!x)
+      .filter((x): x is { e: MyEvent; score: number } => !!x)
       .sort((a, b) => a.score - b.score)
-      .slice(0, 3);
+      .slice(0, 8);
   }
 
   // 이 행의 추천 목록: 내 기록 + 캘린더. 같은 일이면 하나로 합치고 출처를 둘 다 보여 준다.
-  function suggestions(p: Payload): { key: string; text: string; rec?: RecItem; cal?: CalEvent }[] {
+  function suggestions(p: Payload): { key: string; text: string; rec?: RecItem; cal?: MyEvent }[] {
     const cals = calCandidates(p);
     const used = new Set<string>();
-    const out: { key: string; text: string; rec?: RecItem; cal?: CalEvent }[] = [];
+    const out: { key: string; text: string; rec?: RecItem; cal?: MyEvent }[] = [];
     if (p.id !== undefined && recItems.length > 0) {
       const list = recCandidates(payOf(p), recItems).map((x) => x.r);
       const mine = recById.get(pickedKey(p));
@@ -1444,10 +1464,15 @@ export default function Home() {
       const data = await readJsonSafe(res);
       if (!res.ok) throw new Error(data.error || `실패 (${res.status})`);
       askedRef.current = new Set();
-      setCalEvents((data.events || []) as CalEvent[]);
-      setCalSource({ calendars: Number(data.calendars) || 0, received: Number(data.received) || 0 });
-      setCalRange(`${from.slice(5).replace("-", ".")} ~ ${to.slice(5).replace("-", ".")}`);
-      setCalProvider(provider);
+      setCalLoaded((prev) => ({
+        ...prev,
+        [provider]: {
+          events: (data.events || []) as CalEvent[],
+          range: `${from.slice(5).replace("-", ".")} ~ ${to.slice(5).replace("-", ".")}`,
+          calendars: Number(data.calendars) || 0,
+          received: Number(data.received) || 0,
+        },
+      }));
       return true;
     } catch (e) {
       setCalError(e instanceof Error ? e.message : String(e));
@@ -1455,6 +1480,15 @@ export default function Home() {
     } finally {
       setCalLoading(false);
     }
+  }
+
+  // 한 캘린더의 일정만 뺀다. 다른 캘린더에도 있는 일정을 골라 둔 것은 그대로 둔다.
+  function dropCalendar(provider: CalProvider) {
+    const next = { ...calLoaded };
+    delete next[provider];
+    const left = new Set((mergeCalendars(next) || []).map(calKey));
+    setCalLoaded(next);
+    setCalPick((prev) => Object.fromEntries(Object.entries(prev).filter(([, k]) => k === "" || k.startsWith("rec:") || left.has(k))));
   }
 
   // 후보 일정 중 한글·중국어 제목/장소 → AI 로 영어 이름 받기 (일정을 불러오면 자동)
@@ -1570,7 +1604,7 @@ export default function Home() {
           by,
           mode,
           device: getDeviceId(),
-          calendar: calEvents ? calProvider : "",
+          calendar: calProviders.join(","),
         }),
       });
       if (!res.ok) {
@@ -2253,39 +2287,34 @@ export default function Home() {
   }
   const calendarForm = (
     <div>
-      {!calEvents ? (
-        <CalendarConnect loading={calLoading} onLoad={loadCalendar} />
-      ) : (
+      {calProviders.map((c) => {
+        const got = calLoaded[c]!;
+        return (
+          <div key={c} style={{ ...calDone, marginBottom: 8 }}>
+            <div style={calDoneRow}>
+              <span>
+                ✅ <CalLogo p={c} />
+                {CAL_LABEL[c]} {got.range} 일정 <b>{fmt(got.events.length)}건</b>
+              </span>
+              <button type="button" style={calLink} aria-label={`${CAL_LABEL[c]} 일정 빼기`} onClick={() => dropCalendar(c)}>
+                빼기
+              </button>
+            </div>
+            {got.events.length === 0 && (
+              <div style={calErr}>
+                결제 날짜에 해당하는 일정을 찾지 못했어요. (캘린더 {fmt(got.calendars)}개, 받은 일정 {fmt(got.received)}건)
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {calEvents &&
         (() => {
           const all = [...finalExpense, ...finalTravel];
-          const hit = all.filter((p) => calCandidates(p).length > 0).length;
           const foreign = calForeignTexts(all);
           return (
-            <div style={calDone}>
-              <div style={calDoneRow}>
-                <span>
-                  ✅ {CAL_LABEL[calProvider]} {calRange} 일정 <b>{fmt(calEvents.length)}건</b> 불러옴 · 후보가 있는 결제{" "}
-                  <b>{fmt(hit)}건</b>
-                </span>
-                <button
-                  type="button"
-                  style={calLink}
-                  onClick={() => {
-                    setCalEvents(null);
-                    setCalPick((prev) =>
-                      Object.fromEntries(Object.entries(prev).filter(([, k]) => k === "" || k.startsWith("rec:"))),
-                    );
-                  }}
-                >
-                  {calProvider === "isungrow" ? "연결 끊기" : "닫기"}
-                </button>
-              </div>
-              {calEvents.length === 0 && calSource && (
-                <div style={calErr}>
-                  결제 날짜에 해당하는 일정을 찾지 못했어요. (캘린더 {fmt(calSource.calendars)}개, 받은 일정{" "}
-                  {fmt(calSource.received)}건)
-                </div>
-              )}
+            <div style={{ ...calDone, marginBottom: 12 }}>
+              후보가 있는 결제 <b>{fmt(all.filter((p) => calCandidates(p).length > 0).length)}건</b> · 다른 캘린더도 더 불러올 수 있어요.
               {calTranslating && <div style={descNote}>한글·중국어 일정을 영어로 바꾸는 중…</div>}
               {!calTranslating && foreign.length > 0 && (
                 <div style={calForeign}>
@@ -2297,12 +2326,12 @@ export default function Home() {
               )}
             </div>
           );
-        })()
-      )}
+        })()}
+      <CalendarConnect loading={calLoading} loaded={calProviders} onLoad={loadCalendar} onRemoved={dropCalendar} />
       {calError && <div style={calErr}>{calError}</div>}
     </div>
   );
-  // 오른쪽 칸(좁은 화면에서는 위쪽): [영수증] [내 기록] 탭
+  // 오른쪽 칸(좁은 화면에서는 위쪽): [영수증] [캘린더] [양광이] 탭
   const sideNow = side ?? (receiptMatch ? "receipt" : narrow ? "closed" : "records");
   function renderSide(compact: boolean) {
     const focusCal = recFocus ? calById.get(recFocus) : undefined;
@@ -2350,12 +2379,12 @@ export default function Home() {
         ),
         onOpen: () => setRecImport("trip"),
       });
-    const tab = (key: "receipt" | "records", label: string) => (
+    const tab = (key: "receipt" | "calendar" | "records", label: React.ReactNode) => (
       <button
         type="button"
         role="tab"
         aria-selected={sideNow === key}
-        style={sideNow === key ? sideTabOn : sideTab}
+        style={{ ...(sideNow === key ? sideTabOn : sideTab), ...(compact ? { padding: "10px 2px", fontSize: 13 } : null) }}
         // 좁은 화면에서는 한 번 더 누르면 접혀서 결제 목록이 넓게 보인다
         onClick={() => setSide(compact && sideNow === key ? "closed" : key)}
       >
@@ -2367,7 +2396,13 @@ export default function Home() {
       <div style={compact ? previewPanelCompact : previewPanel}>
         <div role="tablist" style={sideTabs}>
           {tab("receipt", "🧾 영수증")}
-          {tab("records", `💬 AI에게 말하기${reading || chatBusy ? " …" : ""}`)}
+          {tab("calendar", `📅 캘린더${calLoading ? " …" : calEvents ? " ✓" : ""}`)}
+          {tab(
+            "records",
+            <>
+              <Yanggwang size={20} /> 양광이{reading || chatBusy ? " …" : ""}
+            </>,
+          )}
         </div>
         {sideNow === "receipt" &&
           (receiptMatch ? (
@@ -2375,6 +2410,26 @@ export default function Home() {
           ) : (
             <div style={previewEmpty}>{receiptLoading ? "영수증을 분석하는 중…" : "올린 영수증이 없어요"}</div>
           ))}
+        {/* 적던 ID 가 남도록 탭을 바꿔도 없애지 않는다 */}
+        <div
+          style={{
+            ...(compact ? { ...previewBodyCompact, maxHeight: "24vh" } : previewBody),
+            ...(sideNow === "calendar" ? null : { display: "none" }),
+          }}
+        >
+          <div style={{ width: "100%" }}>
+            <div style={{ ...calTitle, ...(compact ? { marginBottom: 8 } : null) }}>내 캘린더 연동하기</div>
+            {!compact && <div style={calIntro}>일정을 불러오면 결제 시간에 맞는 일정으로 Description을 채워 드려요.</div>}
+            {focusCal && (
+              <div style={calFocusBox}>
+                📅 {focusCal.start}
+                {focusCal.allDay ? " (종일)" : ` ~ ${focusCal.end.slice(11)}`} · {focusCal.title}
+                {focusCal.location ? ` · ${focusCal.location}` : ""}
+              </div>
+            )}
+            {calendarForm}
+          </div>
+        </div>
         {/* 적던 글과 접고 편 상태가 남도록 탭을 바꿔도 없애지 않는다 */}
         <div
           style={{
@@ -2391,13 +2446,6 @@ export default function Home() {
             onUndo={undoChat}
             onSee={seeRow}
             offers={offers}
-            calendar={calendarForm}
-            calendarOn={!!calEvents}
-            calendarFocus={
-              focusCal
-                ? `${focusCal.start}${focusCal.allDay ? " (종일)" : ` ~ ${focusCal.end.slice(11)}`} · ${focusCal.title}${focusCal.location ? ` · ${focusCal.location}` : ""}`
-                : null
-            }
             onRemove={removeRecord}
             onAsReceipt={recordAsReceipt}
           />
@@ -2586,11 +2634,15 @@ export default function Home() {
                       style={sugSource}
                       title={`${c.cal.title}${c.cal.location ? ` · ${c.cal.location}` : ""}`}
                       onClick={() => {
-                        setSide("records");
+                        setSide("calendar");
                         setRecFocus(calKey(c.cal as CalEvent));
                       }}
                     >
-                      📅 {c.cal.allDay ? "종일" : c.cal.start.slice(11)} {c.cal.title || CAL_LABEL[calProvider]}
+                      📅{" "}
+                      {c.cal.from.map((x) => (
+                        <CalLogo key={x} p={x} size={14} />
+                      ))}
+                      {c.cal.from.map((x) => CAL_LABEL[x]).join("+")} · {c.cal.allDay ? "종일" : c.cal.start.slice(11)} {c.cal.title || "(제목 없음)"}
                     </button>
                   )}
                 </div>
@@ -3531,6 +3583,29 @@ export default function Home() {
               {aiRows.map((r) => renderCategoryItem(r))}
                 </div>
               )}
+              {calHint && !calEvents && sideNow !== "calendar" && (
+                <div style={calHintBox}>
+                  <button type="button" style={calHintBtn} onClick={() => setSide("calendar")}>
+                    📅 내 캘린더를 불러오면 Description을 채워 드려요 <u>불러오기</u>
+                  </button>
+                  <button
+                    type="button"
+                    style={calHintX}
+                    aria-label="캘린더 안내 닫기"
+                    title="다시 보지 않기"
+                    onClick={() => {
+                      setCalHint(false);
+                      try {
+                        localStorage.setItem("expense_tool_cal_hint_off", "1");
+                      } catch {
+                        /* ignore */
+                      }
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
               {renderFinalSection(
                 "Expense",
                 finalExpense,
@@ -4447,6 +4522,7 @@ const sugSource: CSSProperties = {
 };
 const sideTabs: CSSProperties = { display: "flex", borderBottom: `1px solid ${T.divider}`, background: T.surface, flexShrink: 0 };
 const sideTab: CSSProperties = {
+  whiteSpace: "nowrap",
   flex: 1,
   padding: "10px 6px",
   border: "none",
@@ -4497,6 +4573,12 @@ const calBtn: CSSProperties = {
   fontWeight: 600,
   cursor: "pointer",
 };
+const calTitle: CSSProperties = { fontSize: 14, fontWeight: 700, color: T.text };
+const calIntro: CSSProperties = { margin: "3px 0 12px", fontSize: 12.5, color: T.textMuted, lineHeight: 1.5 };
+const calFocusBox: CSSProperties = { marginBottom: 10, padding: "6px 9px", borderLeft: `3px solid ${T.warning}`, background: T.warningBg, fontSize: 12.5, color: T.textSub, overflowWrap: "anywhere" };
+const calHintBox: CSSProperties = { display: "flex", alignItems: "center", margin: "12px 0", borderRadius: 8, background: T.travelBg, border: `1px solid ${T.travelBorder}` };
+const calHintBtn: CSSProperties = { flex: 1, minWidth: 0, padding: "9px 12px", border: "none", background: "none", textAlign: "left", fontSize: 13, color: T.text, cursor: "pointer", fontFamily: "inherit" };
+const calHintX: CSSProperties = { padding: "9px 12px", border: "none", background: "none", color: T.textFaint, fontSize: 13, cursor: "pointer" };
 const calDone: CSSProperties = { fontSize: 13, color: T.textSub };
 const calDoneRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" };
 const calLink: CSSProperties = {

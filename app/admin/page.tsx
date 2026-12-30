@@ -77,7 +77,7 @@ function fmtAt(iso: string): string {
 const CALENDAR_LABEL: Record<string, string> = { isungrow: "iSungrow", apple: "Apple", google: "삼성·Google" };
 // 이 사람이 다운로드할 때 연결해 둔 적 있는 캘린더 이름들
 function calendarsOf(u: User): string {
-  const kinds = new Set(u.downloads.map((d) => d.calendar).filter((c): c is string => !!c));
+  const kinds = new Set(u.downloads.flatMap((d) => (d.calendar || "").split(",")).filter(Boolean));
   return [...kinds].map((c) => CALENDAR_LABEL[c] || c).join(", ");
 }
 function userTitle(u: User): string {
@@ -310,7 +310,7 @@ export default function AdminPage() {
                         <span style={{ flex: 1, textAlign: "left", color: T.textSub }}>
                           {d.by || "이름 없음"} · {MODE_LABEL[d.mode] || "방식 기록 없음"} · {d.rows}건
                           {d.ip ? ` · ${d.ip}` : ""}
-                          {d.calendar ? ` · 📅 ${CALENDAR_LABEL[d.calendar] || d.calendar}` : ""}
+                          {d.calendar ? ` · 📅 ${d.calendar.split(",").map((c) => CALENDAR_LABEL[c] || c).join(", ")}` : ""}
                         </span>
                         <b>{fmt(d.amount)}원</b>
                       </button>

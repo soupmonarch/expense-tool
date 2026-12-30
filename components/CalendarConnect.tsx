@@ -8,6 +8,14 @@ import InfoTip from "@/components/InfoTip";
 
 export type CalProvider = "isungrow" | "apple" | "google";
 export const CAL_LABEL: Record<CalProvider, string> = { isungrow: "iSungrow", apple: "Apple", google: "삼성·Google" };
+// 로고 파일(public/)이 있는 캘린더만 적는다. 없으면 이름만 나온다.
+const CAL_LOGO: Partial<Record<CalProvider, string>> = { isungrow: "/isungrow.png", apple: "/apple.png", google: "/samsung.png" };
+
+export function CalLogo({ p, size = 16 }: { p: CalProvider; size?: number }) {
+  const src = CAL_LOGO[p];
+  if (!src) return null;
+  return <img src={src} alt="" width={size} height={size} style={{ borderRadius: 4, flexShrink: 0, boxShadow: "0 0 0 1px rgba(0,0,0,0.1)", verticalAlign: "-3px", marginRight: 5 }} />;
+}
 
 interface Status {
   ready: { apple: boolean; google: boolean };
@@ -17,9 +25,13 @@ interface Status {
 
 export default function CalendarConnect({
   loading,
+  loaded,
   onLoad,
+  onRemoved,
 }: {
   loading: boolean;
+  loaded: CalProvider[]; // 지금 일정을 불러와 둔 캘린더
+  onRemoved: (p: CalProvider) => void;
   onLoad: (p: CalProvider, login?: { user: string; password: string }) => Promise<boolean>;
 }) {
   const [tab, setTab] = useState<CalProvider>("isungrow");
@@ -103,9 +115,11 @@ export default function CalendarConnect({
     <div style={form}>
       <span style={{ fontSize: 13, color: T.textSub }}>✅ {who} 연결됨</span>
       <button type="button" style={wait ? btnOff : btn} disabled={wait} onClick={() => void load(p)}>
-        {loading ? "불러오는 중…" : "일정 불러오기"}
+        {loading ? "불러오는 중…" : loaded.includes(p) ? "다시 불러오기" : "일정 불러오기"}
       </button>
-      <button type="button" style={link} disabled={wait} onClick={() => void send("DELETE", "/api/calendar/connections", { provider: p })}>
+      <button type="button" style={link} disabled={wait} onClick={async () => {
+          if (await send("DELETE", "/api/calendar/connections", { provider: p })) onRemoved(p);
+        }}>
         연결 지우기
       </button>
     </div>
@@ -156,13 +170,17 @@ export default function CalendarConnect({
       <div role="tablist" aria-label="캘린더 종류" style={tabs}>
         {(Object.keys(CAL_LABEL) as CalProvider[]).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={tab === p} disabled={wait} style={tab === p ? tabOn : tabOff} onClick={() => pick(p)}>
+            <CalLogo p={p} />
             {CAL_LABEL[p]}
-            {(p === "apple" && status?.apple) || (p === "google" && status?.google) ? " ✓" : ""}
+            {loaded.includes(p) || (p === "apple" && status?.apple) || (p === "google" && status?.google) ? " ✓" : ""}
           </button>
         ))}
       </div>
       <div style={{ ...small, display: "flex", alignItems: "center", gap: 6, margin: "10px 0" }}>
-        <span>{CAL_LABEL[tab]} 연결 방법</span>
+        <span>
+          <CalLogo p={tab} />
+          {CAL_LABEL[tab]} 연결 방법
+        </span>
         <InfoTip label={`${CAL_LABEL[tab]} 캘린더 연결 설명`}>
           {help[tab]}
           <div style={{ marginTop: 8 }}>

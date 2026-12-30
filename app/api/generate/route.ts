@@ -217,7 +217,7 @@ export async function POST(req: NextRequest) {
         mode: ["both", "pdf", "excel"].includes(String(body.mode)) ? String(body.mode) : "",
         device: cleanDeviceId(body.device),
         // 어떤 캘린더를 연결했는지만 (계정·일정 내용은 받지 않는다)
-        calendar: ["isungrow", "apple", "google"].includes(String(body.calendar)) ? String(body.calendar) : "",
+        calendar: String(body.calendar || "").split(",").filter((c) => ["isungrow", "apple", "google"].includes(c)).slice(0, 3).join(","),
       };
     }
 
